@@ -26,6 +26,9 @@ const DEFAULTS = {
   // Status/report queries are read-only: one that gets no answer in time is asked again (after the printer
   // answers ENQ). The PP9-PLUS of Grilluos took more than 3 s right after printing or after another query.
   queryAttempts: 3,
+  // Right after printing (a report, an invoice) the PP9-PLUS answers ENQ as "ready" but not the queries until
+  // the paper is out (more than 9 s after an X): the reads that confirm what was printed keep asking this long
+  afterPrintMs: 60000,
   drainMs: 100, // before a query, bytes that keep arriving (a late answer to an earlier one) are thrown away
 };
 
@@ -142,19 +145,26 @@ class HkaProtocol {
    * Sends a status/report query and returns the text of its answer (all blocks joined). Queries never print or
    * change anything, so one that times out (or gets the late answer of another query) is asked again, after the
    * printer answers ENQ. Fiscal commands go through command(), which never re-sends.
-   * @param {{ attempts?: number }} [opts]  1 for optional reads that may not exist on every firmware
+   * @param {{ attempts?: number, afterPrint?: boolean }} [opts]  attempts: 1 for optional reads that may not
+   *   exist on every firmware. afterPrint: the read right after printing; it keeps asking until afterPrintMs.
    */
-  async query(text, { attempts = this.opts.queryAttempts } = {}) {
+  async query(text, { attempts = this.opts.queryAttempts, afterPrint = false } = {}) {
+    const deadline = afterPrint ? Date.now() + this.opts.afterPrintMs : 0;
+    const more = (attempt) => (afterPrint ? Date.now() < deadline : attempt < attempts);
+    const of = afterPrint ? '' : ` de ${attempts}`;
     for (let attempt = 1; ; attempt++) {
       try {
         await this.drain();
         const answer = await this._queryOnce(text);
-        if (!staleFor(text, answer)) return answer;
-        if (attempt >= attempts) throw new FiscalProtocolError('stale', `Respuesta a ${text} fuera de orden`);
+        if (!staleFor(text, answer)) {
+          if (attempt > 1) logger.info(`[fiscal] ${text} respondió en el intento ${attempt}`);
+          return answer;
+        }
+        if (!more(attempt)) throw new FiscalProtocolError('stale', `Respuesta a ${text} fuera de orden`);
         logger.warn(`[fiscal] ${text}: llegó la respuesta atrasada de otra consulta, se pregunta de nuevo`);
       } catch (e) {
-        if (e.code !== 'timeout' || attempt >= attempts) throw e;
-        logger.warn(`[fiscal] ${text} no respondió a tiempo (intento ${attempt} de ${attempts}), se pregunta de nuevo`);
+        if (e.code !== 'timeout' || !more(attempt)) throw e;
+        logger.warn(`[fiscal] ${text} no respondió a tiempo (intento ${attempt}${of}), se pregunta de nuevo`);
         await this.waitReady().catch(() => {}); // busy: the next attempt's timeout decides
       }
     }

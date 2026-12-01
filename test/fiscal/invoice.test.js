@@ -253,3 +253,28 @@ test('factura con la máquina lenta al pedir el modelo (SV): sale igual', async 
   assert.equal(r.number, 365);
   assert.equal(sim.printed.length, 1);
 });
+
+test('reporte X: tras imprimir, S1 tarda más de 3 intentos y se sigue preguntando hasta que contesta', async () => {
+  const sim = new HkaSimulator({ lateAfterPrint: { S1: 6 } });
+  const r = await runFiscalReport({ port: 'COM8', kind: 'X', protocolOpts: { ...FAST, ...NO_WAIT, afterPrintMs: 5000 }, openTransport: async () => sim });
+  assert.equal(r.kind, 'X');
+  assert.equal(sim.received.filter(c => c === 'I0X').length, 1);
+  assert.ok(sim.received.filter(c => c === 'S1').length >= 7);
+});
+
+test('reporte X: si S1 nunca vuelve, el error llega al vencer el plazo (no se cuelga)', async () => {
+  const sim = new HkaSimulator({ lateAfterPrint: { S1: 100000 } });
+  await assert.rejects(
+    runFiscalReport({ port: 'COM8', kind: 'X', protocolOpts: { ...FAST, ...NO_WAIT, afterPrintMs: 300 }, openTransport: async () => sim }),
+    (e) => e.code === 'timeout' || e.code === 'stale',
+  );
+  assert.equal(sim.received.filter(c => c === 'I0X').length, 1);
+});
+
+test('factura: tras imprimirla, S1 tarda varios intentos y el número se confirma igual (no queda «revisar el papel»)', async () => {
+  const sim = new HkaSimulator({ lastInvoice: 365, lateAfterPrint: { S1: 6 } });
+  const r = await emitInvoice(new HkaProtocol(sim, { ...FAST, afterPrintMs: 5000 }), DOC, HKA80);
+  assert.equal(r.number, 366);
+  assert.equal(r.previous, 365);
+  assert.equal(sim.printed.length, 1);
+});

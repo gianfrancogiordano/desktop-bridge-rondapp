@@ -212,7 +212,7 @@ function runFiscalReport({ port, kind, workDir, openTransport, protocolOpts }) {
     if (r === 'nak') throw new FiscalProtocolError('rejected', `La impresora rechazó el reporte ${kind}`);
     await new Promise((res) => setTimeout(res, kind === 'Z' ? p.opts.zSettleMs : p.opts.xSettleMs));
     const after = await p.waitReady(60000); // a Z report takes a while to print
-    const s1Read = parseS1(await p.query('S1'));
+    const s1Read = parseS1(await p.query('S1', { afterPrint: true }));
     const s1After = s1Before.zSwapped ? swapZ(s1Read) : s1Read;
     const result = { kind, status: after, serial: s1After.serial || s1Before.serial, printerDateTime: s1After.printerDateTime, data };
     if (kind === 'X') return result;

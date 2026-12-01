@@ -42,6 +42,9 @@ class HkaSimulator {
     // { SV: 1 }: the next N times that query is answered late, only after the host writes something else
     // (the PP9-PLUS of Grilluos took more than 3 s right after printing or after another query)
     this.lateQueries = { ...(opts.lateQueries || {}) };
+    // { S1: 6 }: same, but only after a report or a document is printed (the PP9-PLUS answers ENQ, not S1,
+    // while the paper comes out)
+    this.lateAfterPrint = opts.lateAfterPrint || null;
     this._late = [];
     this._outage = 0;
     this.received = []; // commands received (decoded), for assertions
@@ -49,6 +52,11 @@ class HkaSimulator {
     this._in = Buffer.alloc(0);
     this._out = [];
     this._pendingBlocks = [];
+  }
+
+  _afterPrint() {
+    if (!this.lateAfterPrint) return;
+    for (const [k, n] of Object.entries(this.lateAfterPrint)) this.lateQueries[k] = (this.lateQueries[k] || 0) + n;
   }
 
   _frame(text, terminator = ETX) {
@@ -151,6 +159,7 @@ class HkaSimulator {
     this.acc[kind].base += this._igtfBase || 0;
     this.acc[kind].igtf += this._igtf || 0;
     this.printed.push({ kind, number, lines: this._doc, igtf: this._igtf || 0 });
+    this._afterPrint();
     this._doc = [];
     this._kind = null;
     this._total = 0;
@@ -171,6 +180,7 @@ class HkaSimulator {
       this._out.push(Buffer.from([NAK]));
       return;
     }
+    if (cmd === 'I0X' || cmd === 'I0Z') this._afterPrint();
     const answer = this._answer(cmd);
     if (answer !== null && this.lateQueries[cmd] > 0) {
       this.lateQueries[cmd]--;

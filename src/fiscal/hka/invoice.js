@@ -36,8 +36,8 @@ const KINDS = {
 };
 
 /** S1 with `last` = the counter of `kind` */
-async function counterOf(p, kind) {
-  const s1 = parseS1(await p.query('S1'));
+async function counterOf(p, kind, { afterPrint = false } = {}) {
+  const s1 = parseS1(await p.query('S1', { afterPrint }));
   const last = s1[kind.counter];
   if (last === null || last === undefined) throw new FiscalEmitError('no_counter', `No se pudo leer el número de ${kind.noun} (S1)`, false);
   return { ...s1, last };
@@ -180,7 +180,7 @@ async function emitDocument(p, kind, build) {
     const st = await p.waitReady().catch(() => null);
     const open = !!st && st.state === 'fiscal_document_open';
     if (st && !open) {
-      const now = await counterOf(p, kind).catch(() => null);
+      const now = await counterOf(p, kind, { afterPrint: true }).catch(() => null);
       if (now && now.last === before.last + 1) {
         return { number: now.last, serial: now.serial || before.serial, printerDateTime: now.printerDateTime, previous: before.last, annulledOpenDocument, recovered: true, totals };
       }
@@ -221,7 +221,7 @@ async function addIgtf(p, kind, totals, before) {
 
 async function confirm(p, kind, before, annulledOpenDocument) {
   const st = await p.waitReady();
-  const after = await counterOf(p, kind);
+  const after = await counterOf(p, kind, { afterPrint: true });
   if (after.last === before.last + 1 && st.state === 'idle') {
     return { number: after.last, serial: after.serial || before.serial, printerDateTime: after.printerDateTime, previous: before.last, annulledOpenDocument };
   }
@@ -241,7 +241,7 @@ async function confirm(p, kind, before, annulledOpenDocument) {
 async function recover(p, kind, before, cause) {
   try {
     const st = await p.waitReady();
-    const after = await counterOf(p, kind);
+    const after = await counterOf(p, kind, { afterPrint: true });
     if (st.state === 'idle' && after.last === before.last + 1) {
       return { number: after.last, serial: after.serial || before.serial, printerDateTime: after.printerDateTime, previous: before.last, annulledOpenDocument: false, recovered: true };
     }
