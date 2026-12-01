@@ -108,7 +108,7 @@ class HkaSimulator {
       const t = this.pricesIncludeTax ? line - b : Math.round(line * rate * 100) / 100;
       base += b; tax += t; items += 1;
     }
-    const docType = this.sts1 !== 0x61 ? 0 : this._kind === 'credit_note' ? 2 : 1;
+    const docType = this.sts1 !== 0x61 ? 0 : this._kind === 'credit_note' && !this.creditNoteAsInvoice ? 2 : 1;
     return lfJoin([tag + amt(base), amt(tax), amt(0), String(items).padStart(6, '0'), amt(base + tax), '0000', String(docType)]);
   }
 

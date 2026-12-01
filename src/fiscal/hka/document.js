@@ -115,9 +115,11 @@ function buildCreditNoteCommands(doc, model, s3Taxes, variant = 'official', opts
     ? ['iF:' + String(number).padStart(8, '0'), 'iD:' + d[3] + d[2] + d[1].slice(2), 'iI:' + serial]
     : ['iF*' + String(number).padStart(11, '0'), 'iD*' + `${d[3]}/${d[2]}/${d[1]}`, 'iI*' + serial];
   const comment = cleanText(doc.comment, model.extraWidth || 40);
+  // Reference first, like both credit-note examples of the manual (v8.5, Tablas 31 y 37): the PP9-PLUS of
+  // Grilluos opened an INVOICE when the client lines came first and ignored the reference
   return [
-    ...client,
     ...reference,
+    ...client,
     ...(comment ? ['@' + comment] : []), // comentario en el cuerpo (manual v8.5, Tablas 29 y 37)
     ...itemLines(doc, model, s3Taxes, CREDIT_TAX_CHARS),
     ...paymentLines(doc, model, s3Taxes, opts),

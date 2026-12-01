@@ -21,8 +21,8 @@ const run = (sim, doc = NC, variant) => emitCreditNote(new HkaProtocol(sim, FAST
 
 test('comandos oficiales: cliente, factura afectada (nº, fecha, serial), comentario, ítems devueltos y pago', () => {
   assert.deepEqual(buildCreditNoteCommands(NC, HKA80, TAXES), [
-    'iR*V-12345678', 'iS*José Pérez',
     'iF*00000000042', 'iD*04/11/2026', 'iI*Z1F1234567',
+    'iR*V-12345678', 'iS*José Pérez',
     '@Cliente devolvió el pedido',
     'd1000005205000002000Hamburguesa', 'd0000001000000001000Agua',
     '101',
@@ -31,7 +31,7 @@ test('comandos oficiales: cliente, factura afectada (nº, fecha, serial), coment
 
 test('variante sin "*" (firmware nuevo): nº de 8 dígitos y fecha ddMMyy', () => {
   const cmds = buildCreditNoteCommands(NC, HKA80, TAXES, 'colon');
-  assert.deepEqual(cmds.slice(2, 5), ['iF:00000042', 'iD:041126', 'iI:Z1F1234567']);
+  assert.deepEqual(cmds.slice(0, 3), ['iF:00000042', 'iD:041126', 'iI:Z1F1234567']);
 });
 
 test('sin cliente o sin referencia a la factura no se arma (son obligatorios)', () => {
@@ -92,17 +92,18 @@ test('mensaje del bridge (puerto simulado inyectado)', async () => {
   assert.equal(r.model, 'HKA-80');
 });
 
-test('PP9-PLUS: RondApp no le manda notas de crédito (imprimió una factura en Grilluos) y no toca la máquina', async () => {
-  const sim = new HkaSimulator({ model: 'ZZP' });
+test('PP9-PLUS que abre una FACTURA en lugar de la nota de crédito: se detecta con S2 y se anula antes de cobrar (Grilluos, nº 370)', async () => {
+  const sim = new HkaSimulator({ model: 'ZZP', lastInvoice: 369, creditNoteAsInvoice: true });
   await assert.rejects(
     emitFiscalCreditNote({ port: 'COM8', document: NC, protocolOpts: FAST, openTransport: async () => sim }),
-    (e) => e.code === 'credit_note_unsupported' && e.emitted === false,
+    (e) => e.code === 'wrong_document' && e.documentType === 1 && e.annulled === true && e.emitted === false,
   );
-  assert.deepEqual(sim.received, ['SV']); // solo leyó el modelo
-  assert.equal(sim.printed.length, 0);
+  assert.equal(sim.printed.length, 1);
+  assert.ok(sim.printed[0].lines.includes('ANULADA')); // sale anulada, nunca una factura válida
+  assert.ok(!sim.received.some((c) => /^1\d\d/.test(c))); // nunca llegó al pago
 });
 
-test('una máquina que toma la nota de crédito como factura: el error lo dice con el número y no invita a reintentar', async () => {
-  const sim = new HkaSimulator({ lastInvoice: 369, creditNoteAsInvoice: true });
-  await assert.rejects(run(sim), (e) => e.code === 'printed_as_invoice' && e.invoiceNumber === 370 && /No reintentes/.test(e.message));
+test('la referencia a la factura va antes que el cliente (como en el manual)', () => {
+  const cmds = buildCreditNoteCommands(NC, HKA80, TAXES);
+  assert.ok(cmds.indexOf('iF*00000000042') < cmds.indexOf('iR*V-12345678'));
 });

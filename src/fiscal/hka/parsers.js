@@ -141,6 +141,15 @@ function parseS2(text, tag = 'S2') {
   };
 }
 
+/**
+ * Document type in progress from an S2 answer: its last field (v8.5, Tabla 46: 0 none, 1 invoice, 2 credit note,
+ * 3 debit note). Read from the end so it works with the LF layout and with the fixed-width one of v8.5.
+ */
+function s2DocType(text) {
+  const m = /(\d)[\s\x03]*$/.exec(String(text ?? ''));
+  return m ? Number(m[1]) : null;
+}
+
 /** SV: model and country (layout not documented for the HKA-80; validar). */
 function parseSV(text) {
   const fields = stripTag(splitFields(text), 'SV').map(f => f.trim()).filter(f => f !== '');
@@ -198,4 +207,4 @@ function parseU0X(text, tag = 'U0X') {
   };
 }
 
-module.exports = { parseS1, parseS2, parseS3, parseSV, parseU0X, igtfModeOf, withZCounter, swapZ, printerDateTime, S1_FIELDS, S1_FIELDS_SMALL };
+module.exports = { s2DocType, parseS1, parseS2, parseS3, parseSV, parseU0X, igtfModeOf, withZCounter, swapZ, printerDateTime, S1_FIELDS, S1_FIELDS_SMALL };

@@ -15,7 +15,8 @@
  * and RondApp keeps them instead of its own figures. Reading them never stops the invoice: if a query
  * fails `totals` is null and the invoice goes on.
  */
-const { parseS1, parseS2, parseS3, parseU0X, igtfModeOf } = require('./parsers');
+const { parseS1, parseS2, parseS3, parseU0X, igtfModeOf, s2DocType } = require('./parsers');
+const logger = require('../../logger');
 const { buildInvoiceCommands, buildCreditNoteCommands, creditNoteHeaderLength, CREDIT_NOTE_VARIANTS } = require('./document');
 const { FiscalProtocolError } = require('./protocol');
 
@@ -31,9 +32,12 @@ class FiscalEmitError extends Error {
 
 /** What is being emitted: which S1 counter numbers it and how to name it in messages */
 const KINDS = {
-  invoice: { counter: 'lastInvoice', noun: 'la factura', Noun: 'La factura', igtf: 'invoices' },
-  credit_note: { counter: 'lastCreditNote', noun: 'la nota de crédito', Noun: 'La nota de crédito', igtf: 'creditNotes' },
+  invoice: { counter: 'lastInvoice', noun: 'la factura', Noun: 'La factura', igtf: 'invoices', docType: 1 },
+  credit_note: { counter: 'lastCreditNote', noun: 'la nota de crédito', Noun: 'La nota de crédito', igtf: 'creditNotes', docType: 2 },
 };
+
+/** Item line of a credit note (d0–d4): the document is open once the first one is taken */
+const isCreditItem = (cmd) => /^d[0-4]\d/.test(cmd);
 
 /** S1 with `last` = the counter of `kind` */
 async function counterOf(p, kind, { afterPrint = false } = {}) {
@@ -50,8 +54,10 @@ async function counterOf(p, kind, { afterPrint = false } = {}) {
  *   rates: { slot: number, rate: number, base: number, tax: number }[] } | null>}
  */
 async function readDocumentTotals(p, taxes) {
+  let raw = '';
   try {
-    const all = parseS2(await p.query('S2'), 'S2');
+    raw = await p.query('S2');
+    const all = parseS2(raw, 'S2');
     const exempt = parseS2(await p.query('S2E'), 'S2E');
     const rates = [];
     for (const t of taxes) {
@@ -60,7 +66,11 @@ async function readDocumentTotals(p, taxes) {
       rates.push({ slot: t.slot, rate: t.rate, base: r.base, tax: r.tax });
     }
     const amounts = [all.base, all.tax, all.toPay, exempt.base, ...rates.flatMap(r => [r.base, r.tax])];
-    if (amounts.some(a => a === null)) return null;
+    if (amounts.some(a => a === null)) {
+      // Only amounts and counters: lets us fit the layout of each model (the PP9-PLUS answers v8.5 widths)
+      logger.warn(`[fiscal] S2 sin interpretar: ${JSON.stringify(raw)}`);
+      return null;
+    }
     return { base: all.base, tax: all.tax, exempt: exempt.base, toPay: all.toPay, items: all.items, rates };
   } catch {
     return null;
@@ -157,7 +167,12 @@ async function emitDocument(p, kind, build) {
   // 3. Send (the totals are read with all the items in, before the first payment)
   let totals = null;
   let totalsRead = false;
+  let typeChecked = kind !== KINDS.credit_note;
   for (let i = 0; i < cmds.length; i++) {
+    if (!typeChecked && i > 0 && isCreditItem(cmds[i - 1])) {
+      typeChecked = true;
+      await checkDocumentType(p, kind);
+    }
     if (!totalsRead && isPaymentLine(cmds[i])) {
       totalsRead = true;
       totals = await readDocumentTotals(p, s3.taxes);
@@ -200,6 +215,27 @@ async function emitDocument(p, kind, build) {
 }
 
 const withTotals = (result, totals) => ({ ...result, totals });
+
+/**
+ * Right after the first item of a credit note, before any payment: S2 must say "credit note" (2). The PP9-PLUS
+ * of Grilluos printed an invoice for a credit note (nº 370, 2026-12-01). Anything else is annulled while it
+ * still can be (no payments yet): at worst an ANULADA document comes out, never a valid invoice.
+ */
+async function checkDocumentType(p, kind) {
+  let raw = null;
+  try { raw = await p.query('S2'); } catch { raw = null; }
+  const type = raw === null ? null : s2DocType(raw);
+  if (type === kind.docType) return;
+  logger.warn(`[fiscal] ${kind.noun}: la máquina abrió el documento tipo ${type} (S2 ${JSON.stringify(raw)}); se anula`);
+  const annulled = await annulOpen(p).catch(() => false);
+  const what = type === 1 ? 'una FACTURA' : type === null ? 'un documento que no se pudo verificar' : `un documento tipo ${type}`;
+  throw new FiscalEmitError(
+    'wrong_document',
+    `La máquina abrió ${what} en lugar de ${kind.noun}${annulled ? ': se anuló antes de cobrar (sale impreso como ANULADO). No reintentes hasta revisarlo con soporte' : ' y no se pudo anular: revísalo en la máquina'}`,
+    annulled ? false : 'unknown',
+    { annulled, documentType: type },
+  );
+}
 
 /** Accumulated IGTF of the day for `kind` (U0X); null if the printer did not give it (no extended frames) */
 async function readIgtf(p, kind) {
