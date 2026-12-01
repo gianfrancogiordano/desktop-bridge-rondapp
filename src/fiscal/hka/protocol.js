@@ -23,6 +23,17 @@ const DEFAULTS = {
   // estado de transmisión") before the next command
   xSettleMs: 3000,
   zSettleMs: 20000,
+  // Status/report queries are read-only: one that gets no answer in time is asked again (after the printer
+  // answers ENQ). The PP9-PLUS of Grilluos took more than 3 s right after printing or after another query.
+  queryAttempts: 3,
+  drainMs: 100, // before a query, bytes that keep arriving (a late answer to an earlier one) are thrown away
+};
+
+/** Echo that starts the answer of each query: an answer that starts with another one is a late, stale answer */
+const ANSWER_TAGS = ['U0X', 'U0Z', 'S1', 'S2', 'S3', 'S5', 'SV'];
+const staleFor = (text, answer) => {
+  const tag = ANSWER_TAGS.find((t) => answer.startsWith(t));
+  return !!tag && !text.startsWith(tag);
 };
 
 class FiscalProtocolError extends Error {
@@ -60,6 +71,8 @@ class HkaProtocol {
   async enq() {
     await this.t.write(Buffer.from([ENQ]));
     const f = await this.readFrame();
+    // The late answer of a query that timed out is not a status: count it as no answer yet (waitReady asks again)
+    if (!f.eot && f.data.length > 2 && staleFor('ENQ', decodeText(f.data))) throw new FiscalProtocolError('timeout', 'Llegó una respuesta atrasada en lugar del estado');
     if (f.eot || f.data.length < 2) throw new FiscalProtocolError('bad_status', 'Respuesta de estado inválida');
     if (!f.valid) throw new FiscalProtocolError('bad_lrc', 'Respuesta de estado con LRC inválido');
     return decodeStatus(f.data[0], f.data[1]);
@@ -117,8 +130,37 @@ class HkaProtocol {
     }
   }
 
-  /** Sends a status/report query and returns the text of its answer (all blocks joined). */
-  async query(text) {
+  /** Throws away whatever the printer is still sending (a late answer to an earlier query). */
+  async drain() {
+    for (;;) {
+      const chunk = await this.t.read(this.opts.drainMs);
+      if (!chunk || !chunk.length) return;
+    }
+  }
+
+  /**
+   * Sends a status/report query and returns the text of its answer (all blocks joined). Queries never print or
+   * change anything, so one that times out (or gets the late answer of another query) is asked again, after the
+   * printer answers ENQ. Fiscal commands go through command(), which never re-sends.
+   * @param {{ attempts?: number }} [opts]  1 for optional reads that may not exist on every firmware
+   */
+  async query(text, { attempts = this.opts.queryAttempts } = {}) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.drain();
+        const answer = await this._queryOnce(text);
+        if (!staleFor(text, answer)) return answer;
+        if (attempt >= attempts) throw new FiscalProtocolError('stale', `Respuesta a ${text} fuera de orden`);
+        logger.warn(`[fiscal] ${text}: llegó la respuesta atrasada de otra consulta, se pregunta de nuevo`);
+      } catch (e) {
+        if (e.code !== 'timeout' || attempt >= attempts) throw e;
+        logger.warn(`[fiscal] ${text} no respondió a tiempo (intento ${attempt} de ${attempts}), se pregunta de nuevo`);
+        await this.waitReady().catch(() => {}); // busy: the next attempt's timeout decides
+      }
+    }
+  }
+
+  async _queryOnce(text) {
     await this.t.write(buildFrame(text));
     const parts = [];
     for (;;) {
@@ -146,7 +188,7 @@ class HkaProtocol {
     const s3 = parseS3(await this.query('S3'));
     let s5Raw = null;
     try {
-      s5Raw = await this.query('S5');
+      s5Raw = await this.query('S5', { attempts: 1 });
     } catch (e) {
       s5Raw = null; // optional: not every firmware answers S5
     }

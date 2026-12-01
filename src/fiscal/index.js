@@ -144,7 +144,7 @@ function readFiscalStatus({ port, workDir, openTransport }) {
     const info = await p.readInfo();
     // Which S1 counter is the Z one (the manuals disagree): the next Z of U0X tells
     let nextZ = null;
-    try { nextZ = parseU0X(await p.query('U0X')).nextZ; } catch { nextZ = null; }
+    try { nextZ = parseU0X(await p.query('U0X', { attempts: 1 })).nextZ; } catch { nextZ = null; }
     return toStatusResult(port, { ...info, s1: withZCounter(info.s1, nextZ) });
   });
 }
@@ -154,8 +154,8 @@ function readFiscalStatus({ port, workDir, openTransport }) {
  * Prints one invoice. Resolves `{ number, serial, printerDateTime, previous, model }`; rejects with a
  * FiscalEmitError whose `emitted` is false (safe to retry), true or 'unknown' (a person must check the paper).
  */
-function emitFiscalInvoice({ port, document, workDir, openTransport }) {
-  return onPort({ port, workDir, openTransport }, async (p) => {
+function emitFiscalInvoice({ port, document, workDir, openTransport, protocolOpts }) {
+  return onPort({ port, workDir, openTransport, protocolOpts }, async (p) => {
     const model = await modelOf(p);
     const r = await emitInvoice(p, document, model);
     return { ...r, model: model.id };
@@ -203,7 +203,7 @@ function runFiscalReport({ port, kind, workDir, openTransport, protocolOpts }) {
     }
     let data = null;
     try {
-      data = parseU0X(await p.query(kind === 'X' ? 'U0X' : 'U0Z'), kind === 'X' ? 'U0X' : 'U0Z');
+      data = parseU0X(await p.query(kind === 'X' ? 'U0X' : 'U0Z', { attempts: 1 }), kind === 'X' ? 'U0X' : 'U0Z');
     } catch {
       data = null;
     }

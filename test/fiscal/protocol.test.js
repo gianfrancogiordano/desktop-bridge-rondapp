@@ -73,3 +73,30 @@ test('NAK: el log trae el estado (STS1/STS2) y solo el inicio del comando', asyn
   assert.match(line, /NAK a «iR\*»: STS1=0x60 \(fiscal\/idle\) STS2=0x40 \(Sin error\)/);
   assert.doesNotMatch(line, /123456789/);
 });
+
+test('consulta sin respuesta a tiempo: se pregunta de nuevo y la respuesta atrasada se descarta', async () => {
+  const sim = new HkaSimulator({ lateQueries: { SV: 1 } });
+  const p = new HkaProtocol(sim, FAST);
+  const sv = await p.query('SV');
+  assert.match(sv, /^SV/);
+  assert.equal(sim.received.filter(c => c === 'SV').length, 2);
+  // la respuesta atrasada del primer SV no se confunde con la siguiente consulta
+  const s1 = await p.query('S1');
+  assert.match(s1, /^S1/);
+});
+
+test('respuesta atrasada de otra consulta (U0X opcional): la siguiente no la toma como suya', async () => {
+  const sim = new HkaSimulator({ lateQueries: { S5: 1 } });
+  const p = new HkaProtocol(sim, FAST);
+  await assert.rejects(p.query('S5', { attempts: 1 }), (e) => e.code === 'timeout');
+  const s1 = await p.query('S1');
+  assert.match(s1, /^S1/);
+  const st = await p.waitReady();
+  assert.equal(st.ready, true);
+});
+
+test('consulta que nunca contesta: después de los intentos, timeout', async () => {
+  const sim = new HkaSimulator({ lateQueries: { SV: 99 } });
+  await assert.rejects(new HkaProtocol(sim, FAST).query('SV'), (e) => e.code === 'timeout' || e.code === 'stale');
+  assert.equal(sim.received.filter(c => c === 'SV').length, 3);
+});

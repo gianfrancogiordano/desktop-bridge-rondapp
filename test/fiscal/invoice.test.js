@@ -231,3 +231,25 @@ test('reporte Z con el orden de contadores del manual v8.3: se detecta con el pr
   assert.equal(z.number, 13);
   assert.equal(z.previous, 12);
 });
+
+test('PP9-PLUS lenta: S1 y S3 contestan tarde y la factura sale igual, una sola vez', async () => {
+  const sim = new HkaSimulator({ lastInvoice: 41, lateQueries: { S1: 2, S3: 1 } });
+  const r = await run(sim);
+  assert.equal(r.number, 42);
+  assert.equal(sim.lastInvoice, 42);
+  assert.equal(sim.printed.length, 1);
+});
+
+test('reporte X en una máquina lenta: imprime una vez y no da error falso (Grilluos, 2026-12-01)', async () => {
+  const sim = new HkaSimulator({ lateQueries: { S1: 2 } });
+  const r = await runFiscalReport({ port: 'COM8', kind: 'X', protocolOpts: { ...FAST, ...NO_WAIT }, openTransport: async () => sim });
+  assert.equal(r.kind, 'X');
+  assert.equal(sim.received.filter(c => c === 'I0X').length, 1);
+});
+
+test('factura con la máquina lenta al pedir el modelo (SV): sale igual', async () => {
+  const sim = new HkaSimulator({ lastInvoice: 364, lateQueries: { SV: 1 } });
+  const r = await emitFiscalInvoice({ port: 'COM8', document: DOC, protocolOpts: FAST, openTransport: async () => sim });
+  assert.equal(r.number, 365);
+  assert.equal(sim.printed.length, 1);
+});

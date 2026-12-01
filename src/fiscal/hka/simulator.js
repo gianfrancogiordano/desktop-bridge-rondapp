@@ -39,6 +39,10 @@ class HkaSimulator {
     this.cutAfter = opts.cutAfter ?? null; // RegExp: the link dies right after this command (it IS processed)
     this.cutBefore = opts.cutBefore ?? null; // RegExp: the link dies before this command (NOT processed)
     this.outageWrites = opts.outageWrites ?? 3; // after a cut, this many writes get no answer (then it is back)
+    // { SV: 1 }: the next N times that query is answered late, only after the host writes something else
+    // (the PP9-PLUS of Grilluos took more than 3 s right after printing or after another query)
+    this.lateQueries = { ...(opts.lateQueries || {}) };
+    this._late = [];
     this._outage = 0;
     this.received = []; // commands received (decoded), for assertions
     this.printed = []; // closed documents: { number, lines }
@@ -168,6 +172,11 @@ class HkaSimulator {
       return;
     }
     const answer = this._answer(cmd);
+    if (answer !== null && this.lateQueries[cmd] > 0) {
+      this.lateQueries[cmd]--;
+      this._late.push(this._frame(answer));
+      return;
+    }
     if (answer !== null) {
       if (this.multiBlock) {
         const mid = Math.ceil(answer.length / 2);
@@ -234,6 +243,8 @@ class HkaSimulator {
 
   async write(bytes) {
     if (this.silent) return;
+    // A late answer shows up while the host is already doing something else
+    if (this._late.length) this._out.push(...this._late.splice(0));
     if (this._outage > 0) { this._outage--; return; }
     if (bytes.length === 1 && bytes[0] === ENQ) {
       if (this.busyFor > 0) { this.busyFor--; return; }
