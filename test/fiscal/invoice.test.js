@@ -278,3 +278,20 @@ test('factura: tras imprimirla, S1 tarda varios intentos y el número se confirm
   assert.equal(r.previous, 365);
   assert.equal(sim.printed.length, 1);
 });
+
+test('PP9-PLUS: tras el último pago el documento sigue «abierto» un rato; se espera a que cierre y NO se anula (Grilluos, factura 366)', async () => {
+  const sim = new HkaSimulator({ lastInvoice: 365, closeAfterPolls: 8 });
+  const r = await emitInvoice(new HkaProtocol(sim, { ...FAST, afterPrintMs: 5000 }), DOC, HKA80);
+  assert.equal(r.number, 366);
+  assert.equal(sim.printed.length, 1);
+  assert.ok(!sim.received.includes('7')); // nunca se mandó anular
+  assert.ok(r.totals); // los montos de la máquina llegan al POS
+});
+
+test('el documento no cierra nunca: pasado el plazo se informa «revisar» sin colgarse y sin inventar número', async () => {
+  const sim = new HkaSimulator({ lastInvoice: 365, closeAfterPolls: 100000 });
+  await assert.rejects(
+    emitInvoice(new HkaProtocol(sim, { ...FAST, afterPrintMs: 300 }), DOC, HKA80),
+    (e) => e.code === 'not_closed' && e.emitted === 'unknown',
+  );
+});

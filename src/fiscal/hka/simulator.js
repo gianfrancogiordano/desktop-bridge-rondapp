@@ -45,6 +45,10 @@ class HkaSimulator {
     // { S1: 6 }: same, but only after a report or a document is printed (the PP9-PLUS answers ENQ, not S1,
     // while the paper comes out)
     this.lateAfterPrint = opts.lateAfterPrint || null;
+    // After the last payment the document still shows as open (and S1 keeps the old number) for this many
+    // ENQ: the PP9-PLUS of Grilluos was still printing the invoice when RondApp asked
+    this.closeAfterPolls = opts.closeAfterPolls ?? 0;
+    this._closingIn = 0;
     this._late = [];
     this._outage = 0;
     this.received = []; // commands received (decoded), for assertions
@@ -141,6 +145,7 @@ class HkaSimulator {
     const due = (this._total || 0) + (this._igtf || 0);
     if (amount === null || this._paid + 0.005 >= due) {
       if (this.igtfMode) this._awaiting199 = true; // con flag 50 en 01 el documento cierra con 199
+      else if (this.closeAfterPolls > 0) this._closingIn = this.closeAfterPolls;
       else this._closeDocument();
     }
   }
@@ -258,6 +263,7 @@ class HkaSimulator {
     if (this._outage > 0) { this._outage--; return; }
     if (bytes.length === 1 && bytes[0] === ENQ) {
       if (this.busyFor > 0) { this.busyFor--; return; }
+      if (this._closingIn > 0 && --this._closingIn === 0) this._closeDocument();
       this._out.push(this._frame(String.fromCharCode(this.sts1, this.sts2)));
       return;
     }

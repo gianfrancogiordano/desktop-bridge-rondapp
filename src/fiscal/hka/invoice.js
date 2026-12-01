@@ -219,11 +219,23 @@ async function addIgtf(p, kind, totals, before) {
   return { ...totals, igtf: { base: r2(after.base - before.base), amount: r2(after.igtf - before.igtf) } };
 }
 
+/**
+ * After the last payment was taken. The PP9-PLUS still reports the document as open (and S1 the old number)
+ * while the paper comes out: wait for it to close before deciding anything. Only a document still open after
+ * afterPrintMs (payments short of the total) is annulled; annulling right away could hit a closing invoice.
+ */
 async function confirm(p, kind, before, annulledOpenDocument) {
-  const st = await p.waitReady();
-  const after = await counterOf(p, kind, { afterPrint: true });
-  if (after.last === before.last + 1 && st.state === 'idle') {
-    return { number: after.last, serial: after.serial || before.serial, printerDateTime: after.printerDateTime, previous: before.last, annulledOpenDocument };
+  const deadline = Date.now() + p.opts.afterPrintMs;
+  let st, after;
+  for (;;) {
+    st = await p.waitReady();
+    after = await counterOf(p, kind, { afterPrint: true });
+    // The number went up and nothing is open: it printed (a warning like low paper does not undo it)
+    if (after.last === before.last + 1 && st.state !== 'fiscal_document_open') {
+      return { number: after.last, serial: after.serial || before.serial, printerDateTime: after.printerDateTime, previous: before.last, annulledOpenDocument };
+    }
+    if (st.state !== 'fiscal_document_open' || Date.now() >= deadline) break;
+    await new Promise((r) => setTimeout(r, p.opts.pollMs));
   }
   if (st.state === 'fiscal_document_open') {
     const annulled = await annulOpen(p).catch(() => false);
