@@ -230,6 +230,11 @@ async function confirm(p, kind, before, annulledOpenDocument) {
   for (;;) {
     st = await p.waitReady();
     after = await counterOf(p, kind, { afterPrint: true });
+    // A credit note that the printer took as an invoice (seen on the PP9-PLUS): the INVOICE number went up
+    if (kind === KINDS.credit_note && after.last === before.last && before.lastInvoice != null
+      && after.lastInvoice === before.lastInvoice + 1 && st.state !== 'fiscal_document_open') {
+      throw new FiscalEmitError('printed_as_invoice', `La máquina imprimió la FACTURA Nº ${after.lastInvoice} en lugar de la nota de crédito. No reintentes: esa factura hay que anularla con tu técnico.`, 'unknown', { invoiceNumber: after.lastInvoice });
+    }
     // The number went up and nothing is open: it printed (a warning like low paper does not undo it)
     if (after.last === before.last + 1 && st.state !== 'fiscal_document_open') {
       return { number: after.last, serial: after.serial || before.serial, printerDateTime: after.printerDateTime, previous: before.last, annulledOpenDocument };

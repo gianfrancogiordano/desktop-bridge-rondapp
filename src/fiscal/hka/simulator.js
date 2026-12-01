@@ -48,6 +48,8 @@ class HkaSimulator {
     // After the last payment the document still shows as open (and S1 keeps the old number) for this many
     // ENQ: the PP9-PLUS of Grilluos was still printing the invoice when RondApp asked
     this.closeAfterPolls = opts.closeAfterPolls ?? 0;
+    // The PP9-PLUS of Grilluos printed a credit note as an INVOICE: the invoice counter moved, not the NC one
+    this.creditNoteAsInvoice = !!opts.creditNoteAsInvoice;
     this._closingIn = 0;
     this._late = [];
     this._outage = 0;
@@ -152,7 +154,7 @@ class HkaSimulator {
 
   _closeDocument() {
     this.sts1 = 0x60;
-    const kind = this._kind || 'invoice';
+    const kind = this.creditNoteAsInvoice ? 'invoice' : this._kind || 'invoice';
     const number = kind === 'credit_note' ? ++this.lastCreditNote : ++this.lastInvoice;
     // Acumulados del día (lo que el S2 de este documento dice antes de cerrarlo)
     const read = (tag) => this._s2(tag).split(String.fromCharCode(LF)).map(f => Number(f.replace(/^S2\w?/, '').trim()) / 100);

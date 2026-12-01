@@ -166,9 +166,12 @@ function emitFiscalInvoice({ port, document, workDir, openTransport, protocolOpt
  * Prints a credit note for an invoice (document.reference = number, date and serial of the invoice).
  * Resolves like emitFiscalInvoice plus `variant` (the reference syntax this printer took).
  */
-function emitFiscalCreditNote({ port, document, variant, workDir, openTransport }) {
-  return onPort({ port, workDir, openTransport }, async (p) => {
+function emitFiscalCreditNote({ port, document, variant, workDir, openTransport, protocolOpts }) {
+  return onPort({ port, workDir, openTransport, protocolOpts }, async (p) => {
     const model = await modelOf(p);
+    if (model.creditNote === false) {
+      throw new FiscalEmitError('credit_note_unsupported', `RondApp todavía no hace notas de crédito en la ${model.id}: hazla en la máquina o con tu técnico. No se envió nada a la máquina.`, false);
+    }
     const r = await emitCreditNote(p, document, model, variant);
     return { ...r, model: model.id };
   });

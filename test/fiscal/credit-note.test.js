@@ -91,3 +91,18 @@ test('mensaje del bridge (puerto simulado inyectado)', async () => {
   assert.equal(r.number, 1);
   assert.equal(r.model, 'HKA-80');
 });
+
+test('PP9-PLUS: RondApp no le manda notas de crédito (imprimió una factura en Grilluos) y no toca la máquina', async () => {
+  const sim = new HkaSimulator({ model: 'ZZP' });
+  await assert.rejects(
+    emitFiscalCreditNote({ port: 'COM8', document: NC, protocolOpts: FAST, openTransport: async () => sim }),
+    (e) => e.code === 'credit_note_unsupported' && e.emitted === false,
+  );
+  assert.deepEqual(sim.received, ['SV']); // solo leyó el modelo
+  assert.equal(sim.printed.length, 0);
+});
+
+test('una máquina que toma la nota de crédito como factura: el error lo dice con el número y no invita a reintentar', async () => {
+  const sim = new HkaSimulator({ lastInvoice: 369, creditNoteAsInvoice: true });
+  await assert.rejects(run(sim), (e) => e.code === 'printed_as_invoice' && e.invoiceNumber === 370 && /No reintentes/.test(e.message));
+});
