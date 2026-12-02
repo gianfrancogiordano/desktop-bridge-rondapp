@@ -219,8 +219,16 @@ function runFiscalReport({ port, kind, workDir, openTransport, protocolOpts }) {
     const s1After = s1Before.zSwapped ? swapZ(s1Read) : s1Read;
     const result = { kind, status: after, serial: s1After.serial || s1Before.serial, printerDateTime: s1After.printerDateTime, data };
     if (kind === 'X') return result;
-    const prev = s1Before.zReports;
-    const now = s1After.zReports;
+    let prev = s1Before.zReports;
+    let now = s1After.zReports;
+    // Which of the two S1 counters is the Z one differs between manuals and firmwares (the PP9-PLUS of
+    // Grilluos follows v8.3: Z AFTER the fiscal-memory reports; U0X did not settle it). After a Z exactly one of
+    // them goes up by one: that one is the Z
+    if (prev !== null && now === prev && s1Before.fiscalMemoryReports !== null
+      && s1After.fiscalMemoryReports === s1Before.fiscalMemoryReports + 1) {
+      prev = s1Before.fiscalMemoryReports;
+      now = s1After.fiscalMemoryReports;
+    }
     if (prev !== null && now !== null && now !== prev + 1) {
       throw new FiscalProtocolError('z_not_done', `El contador de reportes Z pasó de ${prev} a ${now}: revisa el papel`);
     }

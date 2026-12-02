@@ -11,6 +11,8 @@ class HkaSimulator {
   constructor(opts = {}) {
     this.model = opts.model || 'Z7C'; // SV answers the model code (manual v8.5, Tabla 58: Z7C = HKA-80)
     this.s1Order = opts.s1Order || 'v85'; // 'v83': firmware with the Z and fiscal-memory counters swapped
+    this.noU0X = !!opts.noU0X; // U0X / U0Z get no answer (so nothing tells which S1 counter is the Z one)
+    this.fiscalMemoryReports = opts.fiscalMemoryReports ?? 0;
     this.flag21 = opts.flag21 || '00'; // price/quantity format (only 00 is supported)
     this.serial = opts.serial || 'Z1F1234567';
     this.rif = opts.rif || 'J123456789';
@@ -80,15 +82,17 @@ class HkaSimulator {
       case 'S1': return lfJoin([
         'S1' + '01', '00000000000150000', String(this.lastInvoice).padStart(8, '0'), '00003',
         '00000000', '00000', String(this.lastCreditNote).padStart(8, '0'), '00000', '00000010', '00000',
-        ...(this.s1Order === 'v83' ? ['0000', String(this.zReports).padStart(4, '0')] : [String(this.zReports).padStart(4, '0'), '0000']),
+        ...(this.s1Order === 'v83'
+          ? [String(this.fiscalMemoryReports).padStart(4, '0'), String(this.zReports).padStart(4, '0')]
+          : [String(this.zReports).padStart(4, '0'), String(this.fiscalMemoryReports).padStart(4, '0')]),
         this.rif, this.serial, '153000', '041126',
       ]);
       case 'S3': return this.igtfMode === undefined
         ? lfJoin(['S3' + this.taxes[0], this.taxes[1], this.taxes[2], '00000000000000000000'])
         : 'S3' + this.taxes.join('') + '2' + String(Math.round(this.igtfRate * 100)).padStart(4, '0')
           + Array.from({ length: 64 }, (_, n) => (n === 21 ? this.flag21 : n === 50 ? (this.igtfMode ? '01' : '00') : n === 63 ? (this.igtfMode ? '17' : '00') : '00')).join('');
-      case 'U0X': return this._u0x();
-      case 'U0Z': return this._u0x().replace(/^U0X/, 'U0Z');
+      case 'U0X': return this.noU0X ? null : this._u0x();
+      case 'U0Z': return this.noU0X ? null : this._u0x().replace(/^U0X/, 'U0Z');
       case 'S5': return lfJoin(['S5' + this.rif, this.serial, '0005']);
       case 'S2': case 'S2E': case 'S21': case 'S22': case 'S23': return this._s2(cmd);
       default: return null;
