@@ -6,8 +6,11 @@
  * `s1`: layout of the S1 answer (v8.5, Tabla 45): 'large' (with debit notes, 16 fields) or 'small' (14 fields).
  * `creditNote: false`: RondApp must not send credit notes to it (none today: every credit note is checked with S2
  * right after its first item, see invoice.js).
- * `creditNoteSyntax: 'general'`: its credit notes go with the general commands (GC+). The PP9-PLUS of Grilluos
- * opened an invoice with the classic d0–d3 items (2026-12-01).
+ * `creditNoteVariants`: the only reference syntax to try (no fallback that would burn a number). The PP9-PLUS of
+ * Grilluos ACKed and ignored the manual reference lines (iF*, iD*, iI*) three times (2026-12-01: invoice 370, voided
+ * 371 and 372); a working HKA integration (KochP1/FiscalPrinter, through tfhkaif.dll) sends client first, then
+ * iF:<8 digits>, iD:ddMMyy, iI:<serial>, and d0–d3 items with no comment line.
+ * `creditNoteComment: false`: no "@" comment in its credit notes (on that PP9-PLUS the comment opened the invoice).
  */
 const MODELS = [
   { id: 'HKA-80', sv: 'Z7C', s1: 'large', maker: 'The Factory HKA', paymentMethods: 24, debitNote: true, rif: 40, name: 40, extraLines: 10, extraWidth: 40, comment: 40, description: 127, status: 'untested' },
@@ -20,8 +23,8 @@ const MODELS = [
   { id: 'DT-230', sv: 'Z6B', s1: 'large', maker: 'Dascom', paymentMethods: 24, debitNote: true, rif: 40, name: 40, extraLines: 10, extraWidth: 40, comment: 40, description: 127, status: 'untested' },
   { id: 'TALLY-1125', sv: 'Z6A', s1: 'small', maker: 'Dascom', paymentMethods: 16, debitNote: false, rif: 29, name: 38, extraLines: 2, extraWidth: 38, comment: 39, description: 118, status: 'untested' },
   { id: 'TALLY-1140', sv: 'Z6C', s1: 'large', maker: 'Dascom', paymentMethods: 24, debitNote: true, rif: 40, name: 40, extraLines: 10, extraWidth: 40, comment: 40, description: 120, status: 'untested' },
-  { id: 'PP9-PLUS', sv: 'ZZP', s1: 'large', maker: 'Aclas', paymentMethods: 24, debitNote: true, rif: 38, name: 34, extraLines: 10, extraWidth: 40, comment: 40, description: 120, creditNoteSyntax: 'general', status: 'untested' },
-  { id: 'PP9', sv: 'ZZH', s1: 'large', maker: 'Aclas', paymentMethods: 24, debitNote: true, rif: 38, name: 34, extraLines: 10, extraWidth: 40, comment: 40, description: 120, creditNoteSyntax: 'general', status: 'untested' },
+  { id: 'PP9-PLUS', sv: 'ZZP', s1: 'large', maker: 'Aclas', paymentMethods: 24, debitNote: true, rif: 38, name: 34, extraLines: 10, extraWidth: 40, comment: 40, description: 120, creditNoteVariants: ['colon'], creditNoteComment: false, status: 'untested' },
+  { id: 'PP9', sv: 'ZZH', s1: 'large', maker: 'Aclas', paymentMethods: 24, debitNote: true, rif: 38, name: 34, extraLines: 10, extraWidth: 40, comment: 40, description: 120, creditNoteVariants: ['colon'], creditNoteComment: false, status: 'untested' },
   { id: 'PP1F3', maker: 'Aclas', paymentMethods: 16, debitNote: false, rif: 23, name: 19, extraLines: 10, extraWidth: 32, comment: 31, description: 33, status: 'untested' },
   { id: 'P3100DL', sv: 'ZYA', s1: 'large', maker: 'Pantum', paymentMethods: 24, debitNote: true, rif: 24, name: 20, extraLines: 2, extraWidth: 33, comment: 27, description: 127, status: 'untested' },
   { id: 'HSP7000', sv: 'ZPA', s1: 'small', maker: 'Star', paymentMethods: 16, debitNote: false, rif: 47, name: 43, extraLines: 10, extraWidth: 50, comment: 40, description: 120, status: 'untested' },

@@ -17,7 +17,7 @@
  */
 const { parseS1, parseS2, parseS3, parseU0X, igtfModeOf, s2DocType } = require('./parsers');
 const logger = require('../../logger');
-const { buildInvoiceCommands, buildCreditNoteCommands, creditNoteHeaderLength, CREDIT_NOTE_VARIANTS, GENERAL_CREDIT_NOTE } = require('./document');
+const { buildInvoiceCommands, buildCreditNoteCommands, creditNoteHeaderLength, CREDIT_NOTE_VARIANTS } = require('./document');
 const { FiscalProtocolError } = require('./protocol');
 
 class FiscalEmitError extends Error {
@@ -124,8 +124,8 @@ function emitInvoice(p, doc, model) {
  */
 async function emitCreditNote(p, doc, model, variant) {
   const first = CREDIT_NOTE_VARIANTS.includes(variant) ? variant : 'official';
-  const order = model.creditNoteSyntax === GENERAL_CREDIT_NOTE
-    ? [GENERAL_CREDIT_NOTE]
+  const order = Array.isArray(model.creditNoteVariants) && model.creditNoteVariants.length
+    ? model.creditNoteVariants
     : [first, ...CREDIT_NOTE_VARIANTS.filter((v) => v !== first)];
   for (let i = 0; i < order.length; i++) {
     try {
@@ -177,7 +177,17 @@ async function emitDocument(p, kind, build) {
   let totals = null;
   let totalsRead = false;
   let typeChecked = kind !== KINDS.credit_note;
+  const headerEnd = kind === KINDS.credit_note ? creditNoteHeaderLength(cmds) : -1;
   for (let i = 0; i < cmds.length; i++) {
+    // After the client and reference lines, before any item: if the printer already opened a document, it must
+    // be a credit note (an invoice opened here is annulled with nothing on it)
+    if (!typeChecked && i === headerEnd && headerEnd > 0) {
+      const st = await p.waitReady().catch(() => null);
+      if (st && st.state === 'fiscal_document_open') {
+        typeChecked = true;
+        await checkDocumentType(p, kind);
+      }
+    }
     if (!typeChecked && i > 0 && isCreditItem(cmds[i - 1])) {
       typeChecked = true;
       await checkDocumentType(p, kind);

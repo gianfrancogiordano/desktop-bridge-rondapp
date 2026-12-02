@@ -29,9 +29,9 @@ test('comandos oficiales: cliente, factura afectada (nº, fecha, serial), coment
   ]);
 });
 
-test('variante sin "*" (firmware nuevo): nº de 8 dígitos y fecha ddMMyy', () => {
+test('variante sin "*" (firmware nuevo): cliente primero, nº de 8 dígitos y fecha ddMMyy', () => {
   const cmds = buildCreditNoteCommands(NC, HKA80, TAXES, 'colon');
-  assert.deepEqual(cmds.slice(0, 3), ['iF:00000042', 'iD:041126', 'iI:Z1F1234567']);
+  assert.deepEqual(cmds.slice(0, 5), ['iR*V-12345678', 'iS*José Pérez', 'iF:00000042', 'iD:041126', 'iI:Z1F1234567']);
 });
 
 test('sin cliente o sin referencia a la factura no se arma (son obligatorios)', () => {
@@ -92,17 +92,6 @@ test('mensaje del bridge (puerto simulado inyectado)', async () => {
   assert.equal(r.model, 'HKA-80');
 });
 
-test('PP9-PLUS que abre una FACTURA en lugar de la nota de crédito: se detecta con S2 y se anula antes de cobrar (Grilluos, nº 370)', async () => {
-  const sim = new HkaSimulator({ model: 'ZZP', lastInvoice: 369, creditNoteAsInvoice: true });
-  await assert.rejects(
-    emitFiscalCreditNote({ port: 'COM8', document: NC, protocolOpts: FAST, openTransport: async () => sim }),
-    (e) => e.code === 'wrong_document' && e.documentType === 1 && e.annulled === true && e.emitted === false,
-  );
-  assert.equal(sim.printed.length, 1);
-  assert.ok(sim.printed[0].lines.includes('ANULADA')); // sale anulada, nunca una factura válida
-  assert.ok(!sim.received.some((c) => /^1\d\d/.test(c))); // nunca llegó al pago
-});
-
 test('la referencia a la factura va antes que el cliente (como en el manual)', () => {
   const cmds = buildCreditNoteCommands(NC, HKA80, TAXES);
   assert.ok(cmds.indexOf('iF*00000000042') < cmds.indexOf('iR*V-12345678'));
@@ -115,11 +104,23 @@ test('comandos generales: GC+ con precio 14,2 y cantidad 14,3, referencia primer
   assert.ok(cmds.includes('GC+000000000000100,00||00000000000001,000||Agua'));
 });
 
-test('PP9-PLUS: la nota de crédito va con comandos generales y sale como nota de crédito', async () => {
-  const sim = new HkaSimulator({ model: 'ZZP', lastCreditNote: 0, generalCreditNotes: true });
-  const r = await emitFiscalCreditNote({ port: 'COM8', document: NC, protocolOpts: FAST, openTransport: async () => sim });
+test('PP9-PLUS: un solo intento con la variante «:» (cliente, iF:, iD:, iI:, ítems d, pago), sin comentario ni GC+ ni «*»', async () => {
+  const sim = new HkaSimulator({ model: 'ZZP', lastCreditNote: 0, creditNoteVariant: 'colon' });
+  const r = await emitFiscalCreditNote({ port: 'COM8', document: { ...NC, reference: { number: 368, date: '2026-12-01T20:06:06', serial: 'ZZP0020107' } }, protocolOpts: FAST, openTransport: async () => sim });
   assert.equal(r.number, 1);
-  assert.equal(r.variant, 'general');
-  assert.ok(sim.received.some((c) => c.startsWith('GC+')));
-  assert.ok(!sim.received.some((c) => /^d[0-3]\d/.test(c)));
+  assert.equal(r.variant, 'colon');
+  const doc = sim.received.filter((c) => /^(i|d\d|GC|@|1\d\d)/.test(c));
+  assert.deepEqual(doc.slice(0, 5), ['iR*V-12345678', 'iS*José Pérez', 'iF:00000368', 'iD:011226', 'iI:ZZP0020107']);
+  assert.ok(doc[5].startsWith('d1'));
+  assert.ok(!sim.received.some((c) => c.startsWith('@') || c.startsWith('GC+') || /^i[FDI]\*/.test(c)));
+});
+
+test('PP9-PLUS que igual abre factura: se anula antes de cobrar y no se prueba otra variante (no gasta otro número)', async () => {
+  const sim = new HkaSimulator({ model: 'ZZP', lastInvoice: 372, creditNoteVariant: 'colon', creditNoteAsInvoice: true });
+  await assert.rejects(
+    emitFiscalCreditNote({ port: 'COM8', document: NC, protocolOpts: FAST, openTransport: async () => sim }),
+    (e) => e.code === 'wrong_document' && e.annulled === true,
+  );
+  assert.equal(sim.printed.length, 1); // un solo documento (anulado)
+  assert.equal(sim.received.filter((c) => /^iF/.test(c)).length, 1);
 });
