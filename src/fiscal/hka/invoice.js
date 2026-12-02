@@ -116,13 +116,15 @@ function emitInvoice(p, doc, model) {
 }
 
 /**
- * Credit note for an invoice. The reference lines have two known variants (document.js): the official one
- * is tried first; if the printer rejects a reference line before any document opened, the other is tried
- * once. Resolves with the `variant` that worked so the POS can remember it for this printer.
+ * Credit note for an invoice. The reference lines have two known variants (document.js): the colon one is
+ * tried first, because HKA's own tfhkaif.dll sends it to the whole family and a printer that ACKs and ignores
+ * the official lines opens an invoice instead (the PP9-PLUS of Grilluos, 2026-12-01: each try burned an invoice
+ * number). If the printer rejects a reference line before any document opened, the other is tried once.
+ * Resolves with the `variant` that worked so the POS can remember it for this printer.
  * @param {'official'|'colon'} [variant] the one that worked last time
  */
 async function emitCreditNote(p, doc, model, variant) {
-  const first = CREDIT_NOTE_VARIANTS.includes(variant) ? variant : 'official';
+  const first = CREDIT_NOTE_VARIANTS.includes(variant) ? variant : 'colon';
   const order = Array.isArray(model.creditNoteVariants) && model.creditNoteVariants.length
     ? model.creditNoteVariants
     : [first, ...CREDIT_NOTE_VARIANTS.filter((v) => v !== first)];

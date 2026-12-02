@@ -15,7 +15,7 @@ const CREDIT_TAX_CHARS = ['d0', 'd1', 'd2', 'd3']; // returned item in a credit 
  * Credit-note reference to the original invoice. The manual v8.3 documents "iF*", "iD*" (DD/MM/AAAA) and
  * "iI*"; third-party sources use "iF:", "iD:" (ddMMyy) and "iI:" on newer firmware (validar en el spike).
  */
-const CREDIT_NOTE_VARIANTS = ['official', 'colon'];
+const CREDIT_NOTE_VARIANTS = ['colon', 'official'];
 /**
  * Credit note with the "comandos generales" (v8.5, Tabla 37): same reference and client lines, items as
  * GC+<rate><price 14,2>||<quantity 14,3>||<description>. The PP9-PLUS of Grilluos opened an invoice with the
@@ -127,7 +127,8 @@ function buildCreditNoteCommands(doc, model, s3Taxes, variant = 'official', opts
   const reference = variant === 'colon'
     ? ['iF:' + String(number).padStart(8, '0'), 'iD:' + d[3] + d[2] + d[1].slice(2), 'iI:' + serial]
     : ['iF*' + String(number).padStart(11, '0'), 'iD*' + `${d[3]}/${d[2]}/${d[1]}`, 'iI*' + serial];
-  const comment = model.creditNoteComment === false ? '' : cleanText(doc.comment, model.extraWidth || 40);
+  // No "@" comment with the colon syntax: tfhkaif.dll sends none, and on the PP9-PLUS it opened an invoice
+  const comment = variant === 'colon' || model.creditNoteComment === false ? '' : cleanText(doc.comment, model.extraWidth || 40);
   // Official syntax: reference first, like both credit-note examples of the manual (v8.5, Tablas 31 y 37).
   // Colon syntax: client first, then reference, as the working integration through tfhkaif.dll sends it
   const header = variant === 'colon' ? [...client, ...reference] : [...reference, ...client];

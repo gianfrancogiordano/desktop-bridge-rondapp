@@ -29,9 +29,10 @@ test('comandos oficiales: cliente, factura afectada (nº, fecha, serial), coment
   ]);
 });
 
-test('variante sin "*" (firmware nuevo): cliente primero, nº de 8 dígitos y fecha ddMMyy', () => {
+test('variante sin "*" (tfhkaif.dll): cliente primero, nº de 8 dígitos, fecha ddMMyy y sin comentario', () => {
   const cmds = buildCreditNoteCommands(NC, HKA80, TAXES, 'colon');
   assert.deepEqual(cmds.slice(0, 5), ['iR*V-12345678', 'iS*José Pérez', 'iF:00000042', 'iD:041126', 'iI:Z1F1234567']);
+  assert.ok(!cmds.some((c) => c.startsWith('@')));
 });
 
 test('sin cliente o sin referencia a la factura no se arma (son obligatorios)', () => {
@@ -41,20 +42,29 @@ test('sin cliente o sin referencia a la factura no se arma (son obligatorios)', 
 });
 
 test('nota de crédito: la numera su propio contador y no toca el de facturas', async () => {
-  const sim = new HkaSimulator({ lastInvoice: 41, lastCreditNote: 6 });
+  const sim = new HkaSimulator({ lastInvoice: 41, lastCreditNote: 6, creditNoteVariant: 'colon' });
   const r = await run(sim);
   assert.equal(r.number, 7);
   assert.equal(r.previous, 6);
-  assert.equal(r.variant, 'official');
+  assert.equal(r.variant, 'colon');
   assert.equal(sim.lastInvoice, 41);
   assert.equal(sim.printed[0].kind, 'credit_note');
 });
 
-test('firmware que solo acepta la variante sin "*": reintenta con ella sin imprimir nada de más', async () => {
+test('cualquier modelo prueba primero la variante «:» (la de tfhkaif.dll): no manda «*» ni comentario', async () => {
   const sim = new HkaSimulator({ lastCreditNote: 6, creditNoteVariant: 'colon' });
   const r = await run(sim);
   assert.equal(r.number, 7);
   assert.equal(r.variant, 'colon');
+  assert.equal(sim.printed.length, 1);
+  assert.ok(!sim.received.some((c) => c.startsWith('@') || /^i[FDI]\*/.test(c)));
+});
+
+test('firmware que solo acepta la variante oficial: rechaza «iF:» y reintenta con «*» sin imprimir nada de más', async () => {
+  const sim = new HkaSimulator({ lastCreditNote: 6 });
+  const r = await run(sim);
+  assert.equal(r.number, 7);
+  assert.equal(r.variant, 'official');
   assert.equal(sim.printed.length, 1); // nada anulado
 });
 
@@ -65,14 +75,14 @@ test('si ya se sabe la variante de la máquina, se usa directo', async () => {
 });
 
 test('rechazo de un ítem: no salió y no se reintenta con la otra variante (el problema no es la referencia)', async () => {
-  const sim = new HkaSimulator({ lastCreditNote: 6, nakMatch: /^d1/ });
+  const sim = new HkaSimulator({ lastCreditNote: 6, creditNoteVariant: 'colon', nakMatch: /^d1/ });
   await assert.rejects(run(sim), (e) => e.code === 'rejected' && e.emitted === false);
   assert.equal(sim.lastCreditNote, 6);
   assert.equal(sim.received.filter((c) => c.startsWith('iF')).length, 1);
 });
 
 test('se cortó después del cierre (ACK perdido): el contador de NC confirma que salió', async () => {
-  const sim = new HkaSimulator({ lastCreditNote: 6, cutAfter: /^101$/ });
+  const sim = new HkaSimulator({ lastCreditNote: 6, creditNoteVariant: 'colon', cutAfter: /^101$/ });
   const r = await run(sim);
   assert.equal(r.number, 7);
   assert.equal(r.recovered, true);

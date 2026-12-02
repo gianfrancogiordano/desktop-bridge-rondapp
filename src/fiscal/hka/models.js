@@ -23,7 +23,7 @@ const MODELS = [
   { id: 'DT-230', sv: 'Z6B', s1: 'large', maker: 'Dascom', paymentMethods: 24, debitNote: true, rif: 40, name: 40, extraLines: 10, extraWidth: 40, comment: 40, description: 127, status: 'untested' },
   { id: 'TALLY-1125', sv: 'Z6A', s1: 'small', maker: 'Dascom', paymentMethods: 16, debitNote: false, rif: 29, name: 38, extraLines: 2, extraWidth: 38, comment: 39, description: 118, status: 'untested' },
   { id: 'TALLY-1140', sv: 'Z6C', s1: 'large', maker: 'Dascom', paymentMethods: 24, debitNote: true, rif: 40, name: 40, extraLines: 10, extraWidth: 40, comment: 40, description: 120, status: 'untested' },
-  { id: 'PP9-PLUS', sv: 'ZZP', s1: 'large', maker: 'Aclas', paymentMethods: 24, debitNote: true, rif: 38, name: 34, extraLines: 10, extraWidth: 40, comment: 40, description: 120, creditNoteVariants: ['colon'], creditNoteComment: false, status: 'untested' },
+  { id: 'PP9-PLUS', sv: 'ZZP', s1: 'large', maker: 'Aclas', paymentMethods: 24, debitNote: true, rif: 38, name: 34, extraLines: 10, extraWidth: 40, comment: 40, description: 120, creditNoteVariants: ['colon'], creditNoteComment: false, status: 'tested' },
   { id: 'PP9', sv: 'ZZH', s1: 'large', maker: 'Aclas', paymentMethods: 24, debitNote: true, rif: 38, name: 34, extraLines: 10, extraWidth: 40, comment: 40, description: 120, creditNoteVariants: ['colon'], creditNoteComment: false, status: 'untested' },
   { id: 'PP1F3', maker: 'Aclas', paymentMethods: 16, debitNote: false, rif: 23, name: 19, extraLines: 10, extraWidth: 32, comment: 31, description: 33, status: 'untested' },
   { id: 'P3100DL', sv: 'ZYA', s1: 'large', maker: 'Pantum', paymentMethods: 24, debitNote: true, rif: 24, name: 20, extraLines: 2, extraWidth: 33, comment: 27, description: 127, status: 'untested' },
