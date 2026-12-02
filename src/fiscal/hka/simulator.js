@@ -50,6 +50,8 @@ class HkaSimulator {
     this.closeAfterPolls = opts.closeAfterPolls ?? 0;
     // The PP9-PLUS of Grilluos printed a credit note as an INVOICE: the invoice counter moved, not the NC one
     this.creditNoteAsInvoice = !!opts.creditNoteAsInvoice;
+    // Like that PP9-PLUS: d0–d3 items open an invoice, only the general commands (GC+) open a credit note
+    this.generalCreditNotes = !!opts.generalCreditNotes;
     this._closingIn = 0;
     this._late = [];
     this._outage = 0;
@@ -206,6 +208,9 @@ class HkaSimulator {
     }
     // Document commands: items open a fiscal document; payments close it; "7" annuls it (uses a number).
     this._doc = this._doc || [];
+    // General command (GC+<rate><14,2>||<14,3>||<desc>) → the same item in the classic layout
+    const gc = /^GC\+([0-3])(\d{14}),(\d{2})\|\|(\d{14}),(\d{3})\|\|(.*)$/.exec(cmd);
+    if (gc) cmd = 'd' + gc[1] + (gc[2] + gc[3]).slice(-10) + (gc[4] + gc[5]).slice(-8) + gc[6];
     const item = /^([ !"#]|d[0-3])(\d{10})(\d{8})(.*)$/.exec(cmd);
     const reference = /^i[FDI]([*:])/.exec(cmd);
     if (reference && reference[1] !== (this.creditNoteVariant === 'colon' ? ':' : '*')) {
@@ -213,7 +218,7 @@ class HkaSimulator {
       return;
     }
     if (item) {
-      if (this.sts1 !== 0x61) this._kind = item[1].startsWith('d') ? 'credit_note' : 'invoice';
+      if (this.sts1 !== 0x61) this._kind = item[1].startsWith('d') && (gc || !this.generalCreditNotes) ? 'credit_note' : 'invoice';
       this.sts1 = 0x61;
       this._total = (this._total || 0) + (Number(item[2]) / 100) * (Number(item[3]) / 1000) * this.totalFactor;
       this._doc.push(cmd);

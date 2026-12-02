@@ -17,7 +17,7 @@
  */
 const { parseS1, parseS2, parseS3, parseU0X, igtfModeOf, s2DocType } = require('./parsers');
 const logger = require('../../logger');
-const { buildInvoiceCommands, buildCreditNoteCommands, creditNoteHeaderLength, CREDIT_NOTE_VARIANTS } = require('./document');
+const { buildInvoiceCommands, buildCreditNoteCommands, creditNoteHeaderLength, CREDIT_NOTE_VARIANTS, GENERAL_CREDIT_NOTE } = require('./document');
 const { FiscalProtocolError } = require('./protocol');
 
 class FiscalEmitError extends Error {
@@ -37,7 +37,7 @@ const KINDS = {
 };
 
 /** Item line of a credit note (d0–d4): the document is open once the first one is taken */
-const isCreditItem = (cmd) => /^d[0-4]\d/.test(cmd);
+const isCreditItem = (cmd) => /^(?:d[0-4]\d|GC\+\d)/.test(cmd);
 
 /** S1 with `last` = the counter of `kind` */
 async function counterOf(p, kind, { afterPrint = false } = {}) {
@@ -72,7 +72,8 @@ async function readDocumentTotals(p, taxes) {
       return null;
     }
     return { base: all.base, tax: all.tax, exempt: exempt.base, toPay: all.toPay, items: all.items, rates };
-  } catch {
+  } catch (e) {
+    logger.warn(`[fiscal] totales de la máquina no leídos: ${e.message}${raw ? ` (S2 ${JSON.stringify(raw)})` : ''}`);
     return null;
   }
 }
@@ -87,8 +88,14 @@ const isPaymentLine = (cmd) => /^[12]\d\d(\d{12})?$/.test(cmd);
 async function annulOpen(p) {
   const r = await p.command('7');
   if (r === 'nak') return false;
-  const st = await p.waitReady();
-  return st.state !== 'fiscal_document_open';
+  // While "ANULADA" comes out the PP9-PLUS still shows the document as open: look again until it closes
+  const deadline = Date.now() + p.opts.afterPrintMs;
+  for (;;) {
+    const st = await p.waitReady();
+    if (st.state !== 'fiscal_document_open') return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((res) => setTimeout(res, Math.max(p.opts.pollMs, 250)));
+  }
 }
 
 /** Flag 21 = how prices and quantities are read (v8.5, Tabla 72): document.js only speaks 00 (8+2, 5+3). */
@@ -117,7 +124,9 @@ function emitInvoice(p, doc, model) {
  */
 async function emitCreditNote(p, doc, model, variant) {
   const first = CREDIT_NOTE_VARIANTS.includes(variant) ? variant : 'official';
-  const order = [first, ...CREDIT_NOTE_VARIANTS.filter((v) => v !== first)];
+  const order = model.creditNoteSyntax === GENERAL_CREDIT_NOTE
+    ? [GENERAL_CREDIT_NOTE]
+    : [first, ...CREDIT_NOTE_VARIANTS.filter((v) => v !== first)];
   for (let i = 0; i < order.length; i++) {
     try {
       const r = await emitDocument(p, KINDS.credit_note, (s3) => buildCreditNoteCommands(doc, model, s3.taxes, order[i], { igtfMode: igtfModeOf(s3) }));

@@ -107,3 +107,19 @@ test('la referencia a la factura va antes que el cliente (como en el manual)', (
   const cmds = buildCreditNoteCommands(NC, HKA80, TAXES);
   assert.ok(cmds.indexOf('iF*00000000042') < cmds.indexOf('iR*V-12345678'));
 });
+
+test('comandos generales: GC+ con precio 14,2 y cantidad 14,3, referencia primero', () => {
+  const cmds = buildCreditNoteCommands(NC, findModel('PP9-PLUS'), TAXES, 'general');
+  assert.deepEqual(cmds.slice(0, 5), ['iF*00000000042', 'iD*04/11/2026', 'iI*Z1F1234567', 'iR*V-12345678', 'iS*José Pérez']);
+  assert.ok(cmds.includes('GC+100000000000520,50||00000000000002,000||Hamburguesa'));
+  assert.ok(cmds.includes('GC+000000000000100,00||00000000000001,000||Agua'));
+});
+
+test('PP9-PLUS: la nota de crédito va con comandos generales y sale como nota de crédito', async () => {
+  const sim = new HkaSimulator({ model: 'ZZP', lastCreditNote: 0, generalCreditNotes: true });
+  const r = await emitFiscalCreditNote({ port: 'COM8', document: NC, protocolOpts: FAST, openTransport: async () => sim });
+  assert.equal(r.number, 1);
+  assert.equal(r.variant, 'general');
+  assert.ok(sim.received.some((c) => c.startsWith('GC+')));
+  assert.ok(!sim.received.some((c) => /^d[0-3]\d/.test(c)));
+});

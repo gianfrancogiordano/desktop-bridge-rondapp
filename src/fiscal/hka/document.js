@@ -16,6 +16,12 @@ const CREDIT_TAX_CHARS = ['d0', 'd1', 'd2', 'd3']; // returned item in a credit 
  * "iI*"; third-party sources use "iF:", "iD:" (ddMMyy) and "iI:" on newer firmware (validar en el spike).
  */
 const CREDIT_NOTE_VARIANTS = ['official', 'colon'];
+/**
+ * Credit note with the "comandos generales" (v8.5, Tabla 37): same reference and client lines, items as
+ * GC+<rate><price 14,2>||<quantity 14,3>||<description>. The PP9-PLUS of Grilluos opened an invoice with the
+ * d0–d3 items (nº 370 and 371, 2026-12-01); Tabla 35 says it takes the general commands for credit notes.
+ */
+const GENERAL_CREDIT_NOTE = 'general';
 
 class FiscalDocumentError extends Error {
   constructor(code, message) {
@@ -31,6 +37,12 @@ function digits(value, intDigits, decDigits) {
   const s = String(scaled);
   if (s.length > intDigits + decDigits) throw new FiscalDocumentError('amount_too_large', `Monto demasiado grande para la impresora fiscal: ${value}`);
   return s.padStart(intDigits + decDigits, '0');
+}
+
+/** "Comandos generales" (v8.5, §16): 14 integers, comma, decimals → 12.5 with 2 → "00000000000012,50" */
+function generalDigits(value, decDigits) {
+  const d = digits(value, 14, decDigits);
+  return d.slice(0, 14) + ',' + d.slice(14);
 }
 
 const formatPrice = (v) => digits(v, 8, 2);
@@ -111,6 +123,7 @@ function buildCreditNoteCommands(doc, model, s3Taxes, variant = 'official', opts
   const client = clientLines(doc, model);
   if (client.length < 2) throw new FiscalDocumentError('no_client', 'La nota de crédito necesita el RIF o cédula y el nombre del cliente');
 
+  // The general commands use the official reference lines (v8.5, Tabla 37)
   const reference = variant === 'colon'
     ? ['iF:' + String(number).padStart(8, '0'), 'iD:' + d[3] + d[2] + d[1].slice(2), 'iI:' + serial]
     : ['iF*' + String(number).padStart(11, '0'), 'iD*' + `${d[3]}/${d[2]}/${d[1]}`, 'iI*' + serial];
@@ -121,9 +134,18 @@ function buildCreditNoteCommands(doc, model, s3Taxes, variant = 'official', opts
     ...reference,
     ...client,
     ...(comment ? ['@' + comment] : []), // comentario en el cuerpo (manual v8.5, Tablas 29 y 37)
-    ...itemLines(doc, model, s3Taxes, CREDIT_TAX_CHARS),
+    ...(variant === GENERAL_CREDIT_NOTE ? generalCreditItemLines(doc, model, s3Taxes) : itemLines(doc, model, s3Taxes, CREDIT_TAX_CHARS)),
     ...paymentLines(doc, model, s3Taxes, opts),
   ];
+}
+
+function generalCreditItemLines(doc, model, s3Taxes) {
+  return doc.items.map((it) => {
+    const qty = Number(it.quantity);
+    if (!(qty > 0)) throw new FiscalDocumentError('bad_quantity', `Cantidad inválida en "${it.description}"`);
+    const description = cleanText(it.description, model.description) || 'Producto';
+    return 'GC+' + taxSlotFor(it.taxRate, s3Taxes) + generalDigits(it.unitPrice, 2) + '||' + generalDigits(qty, 3) + '||' + description;
+  });
 }
 
 /** How many leading lines of a credit note are client + reference (a NAK there opened no document). */
@@ -212,5 +234,5 @@ function paymentLines(doc, model, s3Taxes, opts = {}) {
 
 module.exports = {
   buildInvoiceCommands, buildCreditNoteCommands, creditNoteHeaderLength, expectedTotal, taxSlotFor, cleanText,
-  formatPrice, formatQuantity, formatPayment, FiscalDocumentError, TAX_CHARS, CREDIT_TAX_CHARS, CREDIT_NOTE_VARIANTS,
+  formatPrice, formatQuantity, formatPayment, FiscalDocumentError, TAX_CHARS, CREDIT_TAX_CHARS, CREDIT_NOTE_VARIANTS, GENERAL_CREDIT_NOTE,
 };
