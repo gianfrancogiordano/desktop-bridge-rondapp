@@ -128,7 +128,12 @@ function igtfModeOf(s3) {
  * Fields: base · tax · (future use) · item count · amount to pay · payments made · document type (S2 only).
  */
 function parseS2(text, tag = 'S2') {
-  const fields = stripTag(splitFields(text), tag).map(f => f.trim());
+  // The echo may be the full tag ("S2E", "S21") or just "S2" followed by a space: the PP9-PLUS of Grilluos
+  // answers "S2 00000000000080172…" (v8.5 widths, 15 + 2). Only a tag followed by a space is stripped, so a
+  // bare "S2" is never mistaken for the first digit of an amount
+  const raw = splitFields(text);
+  const m = raw.length ? /^S2(?:E|\d)?(?=\s)/.exec(raw[0]) : null;
+  const fields = (m ? [raw[0].slice(m[0].length), ...raw.slice(1)] : stripTag(raw, tag)).map(f => f.trim());
   const amount = (i) => (num(fields[i]) === null ? null : num(fields[i]) / 100);
   return {
     base: amount(0),

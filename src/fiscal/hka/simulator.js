@@ -52,6 +52,8 @@ class HkaSimulator {
     this.creditNoteAsInvoice = !!opts.creditNoteAsInvoice;
     // Like that PP9-PLUS: d0–d3 items open an invoice, only the general commands (GC+) open a credit note
     this.generalCreditNotes = !!opts.generalCreditNotes;
+    // S2E / S2n echo only "S2" (as the PP9-PLUS seems to): the parser must still read the amounts
+    this.shortS2Echo = !!opts.shortS2Echo;
     this._closingIn = 0;
     this._late = [];
     this._outage = 0;
@@ -111,7 +113,7 @@ class HkaSimulator {
       base += b; tax += t; items += 1;
     }
     const docType = this.sts1 !== 0x61 ? 0 : this._kind === 'credit_note' && !this.creditNoteAsInvoice ? 2 : 1;
-    return lfJoin([tag + amt(base), amt(tax), amt(0), String(items).padStart(6, '0'), amt(base + tax), '0000', String(docType)]);
+    return lfJoin([(this.shortS2Echo ? 'S2' : tag) + amt(base), amt(tax), amt(0), String(items).padStart(6, '0'), amt(base + tax), '0000', String(docType)]);
   }
 
   _emptyDay() {

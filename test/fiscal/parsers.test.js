@@ -117,3 +117,16 @@ test('U0X con tramas reducidas (montos de 13 dígitos)', () => {
   assert.deepEqual(u.sales.rates[0], { slot: 1, base: 100, tax: 16 });
   assert.equal(u.igtf, null);
 });
+
+test('S2 de la PP9-PLUS (Grilluos): eco «S2 » y montos de 15 + 2', () => {
+  const { parseS2 } = require('../../src/fiscal/hka/parsers');
+  const raw = 'S2 00000000000080172\n 00000000000012828\n 00000000000095790\n00000000000000000\n 00000000000093000\n0000\n2\n';
+  const r = parseS2(raw, 'S2');
+  assert.equal(r.base, 801.72);
+  assert.equal(r.tax, 128.28);
+  assert.equal(r.toPay, 930);
+  assert.equal(r.docType, 2);
+  // la misma respuesta para S2E / S21: el eco corto no deja el monto vacío
+  assert.equal(parseS2(raw, 'S21').base, 801.72);
+  assert.equal(parseS2(raw, 'S2E').base, 801.72);
+});

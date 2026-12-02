@@ -54,26 +54,25 @@ async function counterOf(p, kind, { afterPrint = false } = {}) {
  *   rates: { slot: number, rate: number, base: number, tax: number }[] } | null>}
  */
 async function readDocumentTotals(p, taxes) {
-  let raw = '';
+  const raw = {}; // every answer, for the log if something does not parse (only amounts and counters)
+  const read = async (cmd) => (raw[cmd] = await p.query(cmd));
   try {
-    raw = await p.query('S2');
-    const all = parseS2(raw, 'S2');
-    const exempt = parseS2(await p.query('S2E'), 'S2E');
+    const all = parseS2(await read('S2'), 'S2');
+    const exempt = parseS2(await read('S2E'), 'S2E');
     const rates = [];
     for (const t of taxes) {
       if (t.rate === null || t.rate === undefined) continue;
-      const r = parseS2(await p.query('S2' + t.slot), 'S2' + t.slot);
+      const r = parseS2(await read('S2' + t.slot), 'S2' + t.slot);
       rates.push({ slot: t.slot, rate: t.rate, base: r.base, tax: r.tax });
     }
     const amounts = [all.base, all.tax, all.toPay, exempt.base, ...rates.flatMap(r => [r.base, r.tax])];
     if (amounts.some(a => a === null)) {
-      // Only amounts and counters: lets us fit the layout of each model (the PP9-PLUS answers v8.5 widths)
-      logger.warn(`[fiscal] S2 sin interpretar: ${JSON.stringify(raw)}`);
+      logger.warn(`[fiscal] totales de la máquina sin interpretar: ${JSON.stringify(raw)}`);
       return null;
     }
     return { base: all.base, tax: all.tax, exempt: exempt.base, toPay: all.toPay, items: all.items, rates };
   } catch (e) {
-    logger.warn(`[fiscal] totales de la máquina no leídos: ${e.message}${raw ? ` (S2 ${JSON.stringify(raw)})` : ''}`);
+    logger.warn(`[fiscal] totales de la máquina no leídos: ${e.message} ${JSON.stringify(raw)}`);
     return null;
   }
 }

@@ -295,3 +295,10 @@ test('el documento no cierra nunca: pasado el plazo se informa «revisar» sin c
     (e) => e.code === 'not_closed' && e.emitted === 'unknown',
   );
 });
+
+test('máquina que responde S2E / S2n con eco «S2»: los totales de la máquina llegan igual', async () => {
+  const sim = new HkaSimulator({ lastInvoice: 369, shortS2Echo: true });
+  const r = await run(sim);
+  assert.ok(r.totals, 'totales leídos');
+  assert.ok(r.totals.rates.length > 0);
+});
