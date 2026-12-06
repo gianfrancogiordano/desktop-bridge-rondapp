@@ -7,6 +7,7 @@ const { startServer, PORT } = require('./server');
 const { cleanupLegacyBridge } = require('./legacy');
 const fiscal = require('./fiscal');
 const { describeBackend } = require('./powershell');
+const stallWatch = require('./stall-watch');
 
 const PRINTER_REFRESH_MS = 30000;
 const SERVER_RETRY_MS = 10000;
@@ -104,7 +105,8 @@ function fiscalFlagsLine(r) {
 async function testFiscal(port) {
   const dir = logger.getDir() || app.getPath('userData');
   try {
-    const r = await fiscal.readFiscalStatus({ port, workDir: app.getPath('userData') });
+    const end = stallWatch.begin(`probar impresora fiscal ${port} (bandeja)`);
+    const r = await fiscal.readFiscalStatus({ port, workDir: app.getPath('userData') }).finally(end);
     const file = path.join(dir, `fiscal-${port}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
     try { fs.writeFileSync(file, JSON.stringify(r, null, 2)); } catch (_) { /* the dialog still shows the data */ }
     logger.info(`Fiscal test ok -> ${port}`, r);
@@ -131,7 +133,8 @@ async function testFiscal(port) {
 }
 
 async function refreshSerialPorts() {
-  try { serialPorts = await fiscal.listSerialPorts(); } catch (err) { serialPorts = []; logger.warn('No se pudieron listar los puertos COM:', err.message); }
+  const end = stallWatch.begin('listar puertos COM (bandeja)');
+  try { serialPorts = await fiscal.listSerialPorts(); } catch (err) { serialPorts = []; logger.warn('No se pudieron listar los puertos COM:', err.message); } finally { end(); }
   refreshMenu();
 }
 
@@ -191,12 +194,18 @@ function buildMenu() {
 
 function refreshMenu() {
   if (!tray) return;
-  tray.setContextMenu(buildMenu());
+  const menu = buildMenu();
+  // On Windows an open tray menu may hold the main thread: the stall log says so
+  let endOpen = null;
+  menu.on('menu-will-show', () => { endOpen = stallWatch.begin('menú de la bandeja abierto'); });
+  menu.on('menu-will-close', () => { if (endOpen) endOpen(); endOpen = null; });
+  tray.setContextMenu(menu);
   tray.setToolTip(`RondApp PrintBridge — ${state.server === 'running' ? 'Activo' : state.server === 'starting' ? 'Iniciando…' : 'Error'}`);
 }
 
 async function refreshPrinters() {
-  printers = await getPrinters();
+  const end = stallWatch.begin('listar impresoras (bandeja)');
+  try { printers = await getPrinters(); } finally { end(); }
   refreshMenu();
   refreshSerialPorts();
 }
@@ -255,6 +264,7 @@ app.whenReady().then(async () => {
   logger.init(app.getPath('logs'));
   logger.info(`Starting PrintBridge v${app.getVersion()} (${process.platform}/${process.arch}, packaged=${app.isPackaged})`);
   logger.info(`Impresoras y fiscal vía ${describeBackend()}`);
+  stallWatch.start();
 
   if (process.platform === 'darwin' && app.dock) app.dock.hide();
 

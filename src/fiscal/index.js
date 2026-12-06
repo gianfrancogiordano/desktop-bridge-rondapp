@@ -242,7 +242,11 @@ function runFiscalReport({ port, kind, workDir, openTransport, protocolOpts }) {
     const after = await p.waitReady(60000); // a Z report takes a while to print
     const s1Read = parseS1(await p.query('S1', { afterPrint: true }));
     const s1After = s1Before.zSwapped ? swapZ(s1Read) : s1Read;
-    const result = { kind, status: after, serial: s1After.serial || s1Before.serial, printerDateTime: s1After.printerDateTime, data };
+    // Last documents per S1: the PP9-PLUS does not answer U0Z, and without them the Z has no range to reconcile
+    const result = {
+      kind, status: after, serial: s1After.serial || s1Before.serial, printerDateTime: s1After.printerDateTime, data,
+      lastInvoice: s1After.lastInvoice ?? null, lastCreditNote: s1After.lastCreditNote ?? null, lastDebitNote: s1After.lastDebitNote ?? null,
+    };
     if (kind === 'X') return result;
     let prev = s1Before.zReports;
     let now = s1After.zReports;

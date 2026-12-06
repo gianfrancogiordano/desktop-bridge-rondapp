@@ -304,9 +304,13 @@ test('máquina que responde S2E / S2n con eco «S2»: los totales de la máquina
 });
 
 test('Z en una máquina con los contadores de S1 al estilo v8.3 y sin U0Z (PP9-PLUS de Grilluos: Z 187 → 188)', async () => {
-  const sim = new HkaSimulator({ s1Order: 'v83', noU0X: true, zReports: 187, fiscalMemoryReports: 2 });
+  const sim = new HkaSimulator({ s1Order: 'v83', noU0X: true, zReports: 187, fiscalMemoryReports: 2, lastInvoice: 374, lastCreditNote: 3 });
   const r = await runFiscalReport({ port: 'COM8', kind: 'Z', protocolOpts: { ...FAST, ...NO_WAIT, afterPrintMs: 2000 }, openTransport: async () => sim });
   assert.equal(r.number, 188);
   assert.equal(r.previous, 187);
   assert.equal(sim.zPrinted, 1);
+  // Sin U0Z los datos del Z no llegan, pero sí las últimas facturas y NC (S1): el servidor arma el rango del Z
+  assert.equal(r.data, null);
+  assert.equal(r.lastInvoice, 374);
+  assert.equal(r.lastCreditNote, 3);
 });

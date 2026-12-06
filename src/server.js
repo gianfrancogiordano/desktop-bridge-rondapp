@@ -3,6 +3,7 @@ const WebSocket = require('ws');
 const logger = require('./logger');
 const { getPrinters, printDirect } = require('./printer');
 const fiscal = require('./fiscal');
+const stallWatch = require('./stall-watch');
 
 const PORT = 17842;
 // Chrome resolves `localhost` to ::1 first and falls back to 127.0.0.1. We listen on BOTH loopbacks so an
@@ -60,6 +61,7 @@ function startServer({ version, workDir, onPrint, onClients }) {
         const send = (obj) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); };
         // The extension sends the job id as `id`; older clients used `jobId`.
         const jobId = payload.jobId || payload.id;
+        const end = stallWatch.begin([payload.type, payload.kind, payload.port, payload.printerName].filter(Boolean).join(' '));
 
         try {
           if (payload.type === 'PING') {
@@ -145,6 +147,8 @@ function startServer({ version, workDir, onPrint, onClients }) {
         } catch (err) {
           logger.error('Error handling message:', err);
           send({ type: 'PRINT_ERROR', error: err.message || String(err), jobId, id: jobId });
+        } finally {
+          end();
         }
       });
 
