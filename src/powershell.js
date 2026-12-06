@@ -1,12 +1,16 @@
 /**
  * Windows PowerShell, or the fallback when it is missing.
  *
- * Some PCs have a broken PATH (missing System32\WindowsPowerShell\v1.0), so we use the absolute path. Others
- * have no PowerShell at all (stripped Windows builds) or an antivirus that blocks it: then printers, COM ports
- * and the fiscal printer go through the Windows API instead (./winapi.js). PowerShell stays the default
- * because it is the path proven with the real HKA.
+ * Since 2.5.0 the Windows API (./winapi.js) is the default for printers, COM ports and the fiscal printer.
+ * Each PowerShell call starts a new process, and Windows PowerShell checks certificates online when it starts:
+ * with the LAN up and the internet down that check waits for its timeouts (tens of seconds). Opa, 2026-12-05:
+ * the fiscal port did not open in time, the late PowerShell kept COM3 and every invoice after it failed. The
+ * Windows API path is the one Grilluos has used since 2026-11-17 (no PowerShell on that PC).
  *
- * RONDAPP_WIN_NATIVE=1 forces the Windows API (to test it on a PC that does have PowerShell).
+ * PowerShell remains the fallback when the Windows API cannot be loaded. Some PCs have a broken PATH (missing
+ * System32\WindowsPowerShell\v1.0), so it is launched by its absolute path.
+ *
+ * RONDAPP_WIN_POWERSHELL=1 forces PowerShell; RONDAPP_WIN_NATIVE=1 forces the Windows API.
  */
 const fs = require('fs');
 const path = require('path');
@@ -22,10 +26,25 @@ function resolvePowerShell() {
 
 const POWERSHELL = IS_WIN ? resolvePowerShell() : null;
 
-let usePowerShell = IS_WIN && !!POWERSHELL && process.env.RONDAPP_WIN_NATIVE !== '1';
+/** null until the first call: loading the Windows API is lazy (it needs koffi, only on Windows) */
+let usePowerShell = null;
+
+function choosePowerShell() {
+  if (!IS_WIN || !POWERSHELL) return false;
+  if (process.env.RONDAPP_WIN_NATIVE === '1') return false;
+  if (process.env.RONDAPP_WIN_POWERSHELL === '1') return true;
+  try {
+    require('./winapi').load();
+    return false;
+  } catch (err) {
+    logger.warn(`No se pudo cargar la API de Windows (${err.message}): se usa PowerShell`);
+    return true;
+  }
+}
 
 /** true → use PowerShell; false → use ./winapi.js */
 function powerShellAvailable() {
+  if (usePowerShell === null) usePowerShell = choosePowerShell();
   return usePowerShell;
 }
 
@@ -35,7 +54,7 @@ function powerShellAvailable() {
  */
 function fallBackIfUnlaunchable(err) {
   const code = err && err.code;
-  if (!usePowerShell || !['ENOENT', 'EACCES', 'EPERM', 'UNKNOWN'].includes(code)) return false;
+  if (!powerShellAvailable() || !['ENOENT', 'EACCES', 'EPERM', 'UNKNOWN'].includes(code)) return false;
   usePowerShell = false;
   logger.warn(`No se pudo ejecutar PowerShell (${code}): se usa la API de Windows desde ahora`);
   return true;
@@ -43,7 +62,7 @@ function fallBackIfUnlaunchable(err) {
 
 function describeBackend() {
   if (!IS_WIN) return 'CUPS';
-  return usePowerShell ? `PowerShell (${POWERSHELL})` : 'API de Windows (sin PowerShell)';
+  return powerShellAvailable() ? `PowerShell (${POWERSHELL})` : 'API de Windows (sin PowerShell)';
 }
 
 module.exports = { POWERSHELL, powerShellAvailable, fallBackIfUnlaunchable, describeBackend };

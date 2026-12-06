@@ -325,4 +325,4 @@ class NativeSerialTransport {
   }
 }
 
-module.exports = { listPrinters, printRaw, listPortRows, NativeSerialTransport, printerStatus, hkaDcbFlags, types };
+module.exports = { load, listPrinters, printRaw, listPortRows, NativeSerialTransport, printerStatus, hkaDcbFlags, types };

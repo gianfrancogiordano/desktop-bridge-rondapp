@@ -87,15 +87,19 @@ class HkaProtocol {
    * waiting, so they are returned right away instead of polling until the timeout.
    */
   async waitReady(timeoutMs = this.opts.readyTimeoutMs) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
+    const start = Date.now();
+    const deadline = start + timeoutMs;
+    for (let tries = 1; Date.now() < deadline; tries++) {
       try {
-        return await this.enq();
+        const st = await this.enq();
+        if (tries > 1) logger.info(`[fiscal] ENQ: lista tras ${tries} intentos (${Date.now() - start} ms)`);
+        return st;
       } catch (e) {
         if (e.code !== 'timeout') throw e;
       }
       await new Promise(r => setTimeout(r, this.opts.pollMs));
     }
+    logger.warn(`[fiscal] ENQ: sin respuesta en ${Date.now() - start} ms`);
     throw new FiscalProtocolError('busy', 'La impresora fiscal sigue ocupada');
   }
 
@@ -104,6 +108,14 @@ class HkaProtocol {
    * @returns {Promise<'ack' | 'nak' | 'busy'>}  'busy' = no answer: do NOT re-send, poll with waitReady().
    */
   async command(text) {
+    const start = Date.now();
+    const r = await this._commandOnce(text);
+    // Only the first 3 characters (no customer names or RIFs in the log)
+    logger.info(`[fiscal] ${String(text).slice(0, 3)}: ${r} en ${Date.now() - start} ms`);
+    return r;
+  }
+
+  async _commandOnce(text) {
     await this.t.write(buildFrame(text));
     const deadline = Date.now() + this.opts.ackTimeoutMs;
     while (Date.now() < deadline) {
@@ -152,18 +164,22 @@ class HkaProtocol {
     const deadline = afterPrint ? Date.now() + this.opts.afterPrintMs : 0;
     const more = (attempt) => (afterPrint ? Date.now() < deadline : attempt < attempts);
     const of = afterPrint ? '' : ` de ${attempts}`;
+    const start = Date.now();
     for (let attempt = 1; ; attempt++) {
       try {
         await this.drain();
         const answer = await this._queryOnce(text);
         if (!staleFor(text, answer)) {
-          if (attempt > 1) logger.info(`[fiscal] ${text} respondió en el intento ${attempt}`);
+          logger.info(`[fiscal] ${text}: ${Date.now() - start} ms${attempt > 1 ? ` (intento ${attempt})` : ''}`);
           return answer;
         }
         if (!more(attempt)) throw new FiscalProtocolError('stale', `Respuesta a ${text} fuera de orden`);
         logger.warn(`[fiscal] ${text}: llegó la respuesta atrasada de otra consulta, se pregunta de nuevo`);
       } catch (e) {
-        if (e.code !== 'timeout' || !more(attempt)) throw e;
+        if (e.code !== 'timeout' || !more(attempt)) {
+          logger.warn(`[fiscal] ${text}: falló tras ${Date.now() - start} ms (${e.message})`);
+          throw e;
+        }
         logger.warn(`[fiscal] ${text} no respondió a tiempo (intento ${attempt}${of}), se pregunta de nuevo`);
         await this.waitReady().catch(() => {}); // busy: the next attempt's timeout decides
       }

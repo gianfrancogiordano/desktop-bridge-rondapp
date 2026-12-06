@@ -96,7 +96,13 @@ class PowerShellSerialTransport {
       for (const w of this.waiting.splice(0)) w(`ERR El puerto se cerró (código ${code})`);
     });
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`No se pudo abrir ${port} a tiempo`)), openTimeoutMs);
+      // A PowerShell that answers late would open the port afterwards and keep it forever (nobody closes it):
+      // every later operation then finds COM busy. Kill it so the port stays free (Opa, 2026-12-05).
+      const timer = setTimeout(() => {
+        this.closed = true;
+        try { this.proc.kill(); } catch (e) { /* already gone */ }
+        reject(new Error(`No se pudo abrir ${port} a tiempo`));
+      }, openTimeoutMs);
       this.waiting.push((line) => {
         clearTimeout(timer);
         if (line === null) reject(this.launchError);

@@ -76,7 +76,7 @@ test('modo simulador: el puerto SIM1 numera seguido entre operaciones y entre re
       const st2 = await f.readFiscalStatus({ port: 'SIM2' });
       console.log(JSON.stringify([a.number, b.number, st.lastInvoice, (await f.listSerialPorts())[0].port, st.serial, st2.serial]));
     })();
-  `], { env: { ...process.env, RONDAPP_FISCAL_SIMULATOR: '1', RONDAPP_FISCAL_SIM_STATE: state }, cwd: path.join(__dirname, '../..') }).toString().trim());
+  `], { env: { ...process.env, RONDAPP_FISCAL_SIMULATOR: '1', RONDAPP_FISCAL_SIM_STATE: state }, cwd: path.join(__dirname, '../..') }).toString().trim().split('\n').pop()); // the result is the last line (the bridge logs before it)
   assert.deepEqual(run(), [1, 2, 2, 'SIM1', 'Z1F1234567', 'Z1F1234568']);
   // Un simulador reiniciado no repite números: el backend rechazaría la factura (número de control único)
   assert.deepEqual(run().slice(0, 3), [3, 4, 4]);

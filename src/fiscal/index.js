@@ -14,6 +14,7 @@ const { PowerShellSerialTransport } = require('./serial-powershell');
 const { powerShellAvailable, fallBackIfUnlaunchable } = require('../powershell');
 const ports = require('./ports');
 const { HkaSimulator } = require('./hka/simulator');
+const logger = require('../logger');
 
 /**
  * Simulator mode (RONDAPP_FISCAL_SIMULATOR=1): the bridge offers "SIM1" (an HKA-80 without IGTF, flag 50 =
@@ -120,16 +121,33 @@ async function openSerial(port, workDir) {
   }
 }
 
-/** Opens the port (or the injected transport), runs `fn(protocol)` and always closes it. */
-function onPort({ port, workDir, openTransport, protocolOpts }, fn) {
+/**
+ * Opens the port (or the injected transport), runs `fn(protocol)` and always closes it. Logs how long the
+ * operation waited for the port, how long opening it took and the total: the PP9-PLUS was slow at Opa and
+ * Grilluos and the log is how we find out where the time goes.
+ */
+function onPort({ port, workDir, openTransport, protocolOpts, op = 'operación' }, fn) {
+  const queuedAt = Date.now();
   return withPort(port, async () => {
-    const t = openTransport ? await openTransport(port)
-      : isSimPort(port) ? simulatorFor(String(port).toUpperCase())
-      : await openSerial(port, workDir);
+    const startedAt = Date.now();
+    let t;
     try {
-      return await fn(new HkaProtocol(t, { ...(isSimPort(port) ? NO_SETTLE : {}), ...protocolOpts }));
+      t = openTransport ? await openTransport(port)
+        : isSimPort(port) ? simulatorFor(String(port).toUpperCase())
+        : await openSerial(port, workDir);
+    } catch (err) {
+      logger.warn(`[fiscal] ${op} en ${port}: no abrió el puerto tras ${Date.now() - startedAt} ms (${err.message})`);
+      throw err;
+    }
+    const openMs = Date.now() - startedAt;
+    let ok = false;
+    try {
+      const r = await fn(new HkaProtocol(t, { ...(isSimPort(port) ? NO_SETTLE : {}), ...protocolOpts }));
+      ok = true;
+      return r;
     } finally {
       await t.close();
+      logger.info(`[fiscal] ${op} en ${port}: ${ok ? 'OK' : 'falló'} en ${Date.now() - queuedAt} ms (cola ${startedAt - queuedAt} ms, abrir ${openMs} ms)`);
     }
   });
 }
@@ -140,7 +158,7 @@ function onPort({ port, workDir, openTransport, protocolOpts }, fn) {
  *        `openTransport` replaces the real COM port (tests use the simulator).
  */
 function readFiscalStatus({ port, workDir, openTransport }) {
-  return onPort({ port, workDir, openTransport }, async (p) => {
+  return onPort({ port, workDir, openTransport, op: 'Leer la máquina' }, async (p) => {
     const info = await p.readInfo();
     // Which S1 counter is the Z one (the manuals disagree): the next Z of U0X tells
     let nextZ = null;
@@ -155,7 +173,7 @@ function readFiscalStatus({ port, workDir, openTransport }) {
  * FiscalEmitError whose `emitted` is false (safe to retry), true or 'unknown' (a person must check the paper).
  */
 function emitFiscalInvoice({ port, document, workDir, openTransport, protocolOpts }) {
-  return onPort({ port, workDir, openTransport, protocolOpts }, async (p) => {
+  return onPort({ port, workDir, openTransport, protocolOpts, op: 'Factura' }, async (p) => {
     const model = await modelOf(p);
     const r = await emitInvoice(p, document, model);
     return { ...r, model: model.id };
@@ -167,7 +185,7 @@ function emitFiscalInvoice({ port, document, workDir, openTransport, protocolOpt
  * Resolves like emitFiscalInvoice plus `variant` (the reference syntax this printer took).
  */
 function emitFiscalCreditNote({ port, document, variant, workDir, openTransport, protocolOpts }) {
-  return onPort({ port, workDir, openTransport, protocolOpts }, async (p) => {
+  return onPort({ port, workDir, openTransport, protocolOpts, op: 'Nota de crédito' }, async (p) => {
     const model = await modelOf(p);
     if (model.creditNote === false) {
       throw new FiscalEmitError('credit_note_unsupported', `RondApp todavía no hace notas de crédito en la ${model.id}: hazla en la máquina o con tu técnico. No se envió nada a la máquina.`, false);
@@ -194,7 +212,7 @@ async function modelOf(p) {
  */
 function runFiscalReport({ port, kind, workDir, openTransport, protocolOpts }) {
   if (kind !== 'X' && kind !== 'Z' && kind !== 'D') return Promise.reject(new Error('Reporte inválido: use X, Z o D'));
-  return onPort({ port, workDir, openTransport, protocolOpts }, async (p) => {
+  return onPort({ port, workDir, openTransport, protocolOpts, op: `Reporte ${kind}` }, async (p) => {
     const before = await p.waitReady();
     if (before.state === 'fiscal_document_open') throw new FiscalProtocolError('document_open', 'Hay un documento fiscal abierto: ciérralo o anúlalo antes del reporte');
     if (!before.ready) throw new FiscalProtocolError('not_ready', `La impresora fiscal no está lista: ${before.error.message}`);
