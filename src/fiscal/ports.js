@@ -35,11 +35,11 @@ function toPorts(rows) {
 async function listSerialPorts() {
   if (process.platform !== 'win32') return [];
   // Lazy: ../winapi needs koffi, which the tests of this module do not need
-  if (!powerShellAvailable()) return toPorts(await require('../winapi').listPortRows());
+  if (!powerShellAvailable()) return toPorts(require('../winapi').listPortRows());
   try {
     return await listSerialPortsPowerShell();
   } catch (err) {
-    if (fallBackIfUnlaunchable(err)) return toPorts(await require('../winapi').listPortRows());
+    if (fallBackIfUnlaunchable(err)) return toPorts(require('../winapi').listPortRows());
     throw err;
   }
 }

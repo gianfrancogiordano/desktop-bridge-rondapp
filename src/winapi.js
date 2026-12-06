@@ -9,10 +9,6 @@
  *  - fiscal serial port   → kernel32 CreateFileW + SetCommState (HKA: 9600 8E1, RTS/CTS) + ReadFile/WriteFile
  *
  * koffi keeps the thread's GetLastError() value between calls, so it can be read right after a failed call.
- *
- * Printers and COM ports go through koffi's async calls (a worker thread): a spooler or a driver that takes
- * seconds to answer (a printer turned off, a shared one) froze the whole bridge, fiscal reads and pings
- * included (Opa, 2026-12-06). GetLastError() of a worker thread is not readable here: those errors have no code.
  */
 const logger = require('./logger');
 
@@ -81,6 +77,8 @@ function types() {
       Attributes: 'uint32', Priority: 'uint32', DefaultPriority: 'uint32', StartTime: 'uint32',
       UntilTime: 'uint32', Status: 'uint32', cJobs: 'uint32', AveragePPM: 'uint32',
     }),
+    // Level 4: name and attributes only, read from the registry without asking the driver or the port
+    PRINTER_INFO_4W: koffi.struct('RONDAPP_PRINTER_INFO_4W', { pPrinterName: 'str16', pServerName: 'void *', Attributes: 'uint32' }),
     DOC_INFO_1W: koffi.struct('RONDAPP_DOC_INFO_1W', { pDocName: 'str16', pOutputFile: 'str16', pDatatype: 'str16' }),
     GUID: koffi.struct('RONDAPP_GUID', { Data1: 'uint32', Data2: 'uint16', Data3: 'uint16', Data4: koffi.array('uint8', 8) }),
     DCB: koffi.struct('RONDAPP_DCB', {
@@ -138,68 +136,67 @@ function load() {
 
 const lastError = () => api.GetLastError();
 
-/** Runs `fn` on koffi's worker thread: a slow driver blocks that thread, never the bridge */
-const callAsync = (fn, ...args) => new Promise((resolve, reject) => {
-  fn.async(...args, (err, res) => (err ? reject(err) : resolve(res)));
-});
-
 // ─── Printers ───────────────────────────────────────────────────────────────
 
 const PRINTER_ENUM_LOCAL = 0x2;
 const PRINTER_ENUM_CONNECTIONS = 0x4;
 
-async function defaultPrinterName() {
+function defaultPrinterName() {
   const a = load();
   const size = [0];
-  await callAsync(a.GetDefaultPrinterW, null, size); // ERROR_INSUFFICIENT_BUFFER, size = chars incl. NUL (0 = no default printer)
+  a.GetDefaultPrinterW(null, size); // ERROR_INSUFFICIENT_BUFFER, size = chars incl. NUL (0 = no default printer)
   if (!size[0]) return null;
   const buf = Buffer.alloc(size[0] * 2);
-  return (await callAsync(a.GetDefaultPrinterW, buf, [size[0]])) ? utf16z(buf) : null;
+  return a.GetDefaultPrinterW(buf, [size[0]]) ? utf16z(buf) : null;
 }
 
-/** [{ name, isDefault, status }] — same shape as the PowerShell path. */
-async function listPrinters() {
+/**
+ * [{ name, isDefault, status }] — same shape as the PowerShell path. Level 4, not 2: level 2 asks each driver
+ * for its status and on the PC of Opa that took 19–23 s (2026-12-06), freezing the bridge every 30 s. Without
+ * the driver's answer the status is only what the attributes say (offline by hand, or idle).
+ */
+function listPrinters() {
   const a = load();
   const flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
   const needed = [0];
   const returned = [0];
-  await callAsync(a.EnumPrintersW, flags, null, 2, null, 0, needed, returned);
+  a.EnumPrintersW(flags, null, 4, null, 0, needed, returned);
   if (!needed[0]) return [];
   const buf = Buffer.alloc(needed[0]);
-  if (!(await callAsync(a.EnumPrintersW, flags, null, 2, buf, buf.length, needed, returned))) {
-    throw new Error('EnumPrinters falló');
+  if (!a.EnumPrintersW(flags, null, 4, buf, buf.length, needed, returned)) {
+    throw new Error(`EnumPrinters falló (error ${lastError()})`);
   }
-  const def = await defaultPrinterName();
-  const size = koffi.sizeof(T.PRINTER_INFO_2W);
+  const def = defaultPrinterName();
+  const size = koffi.sizeof(T.PRINTER_INFO_4W);
   const list = [];
   for (let i = 0; i < returned[0]; i++) {
-    const p = koffi.decode(buf, i * size, T.PRINTER_INFO_2W); // its strings point inside buf, still alive here
-    list.push({ name: p.pPrinterName, isDefault: p.pPrinterName === def, status: printerStatus(p.Status, p.Attributes) });
+    const p = koffi.decode(buf, i * size, T.PRINTER_INFO_4W); // its strings point inside buf, still alive here
+    list.push({ name: p.pPrinterName, isDefault: p.pPrinterName === def, status: printerStatus(0, p.Attributes) });
   }
   return list;
 }
 
 /** Sends raw bytes (ESC/POS) to the spooler. Returns a job id. */
-async function printRaw(printerName, buffer) {
+function printRaw(printerName, buffer) {
   const a = load();
   const h = [0];
-  if (!(await callAsync(a.OpenPrinterW, printerName, h, null))) {
-    throw new Error(`No se pudo abrir la impresora '${printerName}'`);
+  if (!a.OpenPrinterW(printerName, h, null)) {
+    throw new Error(`No se pudo abrir la impresora '${printerName}' (error ${lastError()})`);
   }
   try {
-    const job = await callAsync(a.StartDocPrinterW, h[0], 1, { pDocName: 'RondApp', pOutputFile: null, pDatatype: 'RAW' });
-    if (!job) throw new Error('StartDocPrinter falló');
+    const job = a.StartDocPrinterW(h[0], 1, { pDocName: 'RondApp', pOutputFile: null, pDatatype: 'RAW' });
+    if (!job) throw new Error(`StartDocPrinter falló (error ${lastError()})`);
     try {
-      if (!(await callAsync(a.StartPagePrinter, h[0]))) throw new Error('StartPagePrinter falló');
+      if (!a.StartPagePrinter(h[0])) throw new Error(`StartPagePrinter falló (error ${lastError()})`);
       const data = Buffer.from(buffer);
       const written = [0];
-      if (!(await callAsync(a.WritePrinter, h[0], data, data.length, written)) || written[0] !== data.length) {
-        throw new Error('WritePrinter falló');
+      if (!a.WritePrinter(h[0], data, data.length, written) || written[0] !== data.length) {
+        throw new Error(`WritePrinter falló (error ${lastError()})`);
       }
-      await callAsync(a.EndPagePrinter, h[0]);
-    } finally { await callAsync(a.EndDocPrinter, h[0]); }
+      a.EndPagePrinter(h[0]);
+    } finally { a.EndDocPrinter(h[0]); }
     return `win-${job}`;
-  } finally { await callAsync(a.ClosePrinter, h[0]); }
+  } finally { a.ClosePrinter(h[0]); }
 }
 
 // ─── COM ports ──────────────────────────────────────────────────────────────
@@ -211,23 +208,23 @@ const SPDRP_FRIENDLYNAME = 0x0C;
 const INVALID_HANDLE = -1;
 
 /** Present devices of class Ports as Win32_PnPEntity-like rows: [{ Name, PNPDeviceID }] (LPT included; toPorts filters). */
-async function listPortRows() {
+function listPortRows() {
   const a = load();
-  const set = await callAsync(a.SetupDiGetClassDevsW, GUID_DEVCLASS_PORTS, null, null, DIGCF_PRESENT);
-  if (set === INVALID_HANDLE || !set) throw new Error('SetupDiGetClassDevs falló');
+  const set = a.SetupDiGetClassDevsW(GUID_DEVCLASS_PORTS, null, null, DIGCF_PRESENT);
+  if (set === INVALID_HANDLE || !set) throw new Error(`SetupDiGetClassDevs falló (error ${lastError()})`);
   const rows = [];
   try {
     const buf = Buffer.alloc(1024);
     for (let i = 0; ; i++) {
       const dev = { cbSize: koffi.sizeof(T.SP_DEVINFO_DATA), ClassGuid: GUID_DEVCLASS_PORTS, DevInst: 0, Reserved: 0 };
-      if (!(await callAsync(a.SetupDiEnumDeviceInfo, set, i, dev))) break; // ERROR_NO_MORE_ITEMS
+      if (!a.SetupDiEnumDeviceInfo(set, i, dev)) break; // ERROR_NO_MORE_ITEMS
       buf.fill(0);
-      const id = (await callAsync(a.SetupDiGetDeviceInstanceIdW, set, dev, buf, buf.length / 2, [0])) ? utf16z(buf) : '';
+      const id = a.SetupDiGetDeviceInstanceIdW(set, dev, buf, buf.length / 2, [0]) ? utf16z(buf) : '';
       buf.fill(0);
-      const name = (await callAsync(a.SetupDiGetDeviceRegistryPropertyW, set, dev, SPDRP_FRIENDLYNAME, [0], buf, buf.length, [0])) ? utf16z(buf) : '';
+      const name = a.SetupDiGetDeviceRegistryPropertyW(set, dev, SPDRP_FRIENDLYNAME, [0], buf, buf.length, [0]) ? utf16z(buf) : '';
       if (name) rows.push({ Name: name, PNPDeviceID: id });
     }
-  } finally { await callAsync(a.SetupDiDestroyDeviceInfoList, set); }
+  } finally { a.SetupDiDestroyDeviceInfoList(set); }
   return rows;
 }
 

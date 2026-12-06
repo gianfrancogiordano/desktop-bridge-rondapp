@@ -176,7 +176,7 @@ function buildMenu() {
     { label: `Impresoras (${printers.length})`, submenu: printerItems },
     { label: 'Imprimir página de prueba', submenu: testItems },
     { label: 'Probar impresora fiscal', submenu: fiscalItems },
-    { label: 'Actualizar impresoras', click: () => refreshPrinters() },
+    { label: 'Actualizar impresoras', click: () => { refreshPrinters(); refreshSerialPorts(); } },
     { label: jobLabel, enabled: false },
     { type: 'separator' },
     {
@@ -207,7 +207,6 @@ async function refreshPrinters() {
   const end = stallWatch.begin('listar impresoras (bandeja)');
   try { printers = await getPrinters(); } finally { end(); }
   refreshMenu();
-  refreshSerialPorts();
 }
 
 // ── Server lifecycle ────────────────────────────────────────────────────────
@@ -280,5 +279,7 @@ app.whenReady().then(async () => {
 
   await startBridge();
   await refreshPrinters();
+  // COM ports only at start and from «Buscar puertos de nuevo»: they do not come and go like printers
+  refreshSerialPorts();
   setInterval(refreshPrinters, PRINTER_REFRESH_MS);
 });

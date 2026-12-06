@@ -10,6 +10,7 @@ test('las estructuras miden lo mismo que en Windows x64', () => {
   assert.equal(koffi.sizeof(T.GUID), 16);
   assert.equal(koffi.sizeof(T.SP_DEVINFO_DATA), 32);
   assert.equal(koffi.sizeof(T.PRINTER_INFO_2W), 136);
+  assert.equal(koffi.sizeof(T.PRINTER_INFO_4W), 24);
   assert.equal(koffi.sizeof(T.DOC_INFO_1W), 24);
 });
 
