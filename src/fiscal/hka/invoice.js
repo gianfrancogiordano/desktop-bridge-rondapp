@@ -260,7 +260,7 @@ async function checkDocumentType(p, kind) {
 /** Accumulated IGTF of the day for `kind` (U0X); null if the printer did not give it (no extended frames) */
 async function readIgtf(p, kind) {
   try {
-    return parseU0X(await p.query('U0X', { attempts: 1 })).igtf?.[kind.igtf] ?? null;
+    return parseU0X(await p.optionalQuery('U0X')).igtf?.[kind.igtf] ?? null;
   } catch {
     return null;
   }

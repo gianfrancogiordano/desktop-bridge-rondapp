@@ -186,6 +186,29 @@ class HkaProtocol {
     }
   }
 
+  /**
+   * A read not every firmware answers (U0X / U0Z): asked once. When the printer left it unanswered twice in a row,
+   * the port stops asking for it until the bridge restarts (`opts.silent`, a Map shared by the operations on that
+   * port): the PP9-PLUS of Opa never answers U0X, and each try cost 3 s plus retries of the S1 that came next.
+   */
+  async optionalQuery(text) {
+    const silent = this.opts.silent;
+    const key = text.slice(0, 2); // U0X and U0Z: a printer that ignores one ignores the other
+    if (silent && (silent.get(key) || 0) >= 2) throw new FiscalProtocolError('skipped', `${text}: la máquina no lo responde`);
+    try {
+      const answer = await this.query(text, { attempts: 1 });
+      silent?.delete(key);
+      return answer;
+    } catch (e) {
+      if (silent && e.code === 'timeout') {
+        const misses = (silent.get(key) || 0) + 1;
+        silent.set(key, misses);
+        if (misses === 2) logger.info(`[fiscal] ${text}: la máquina no lo responde, no se pregunta más hasta reiniciar el bridge`);
+      }
+      throw e;
+    }
+  }
+
   async _queryOnce(text) {
     await this.t.write(buildFrame(text));
     const parts = [];

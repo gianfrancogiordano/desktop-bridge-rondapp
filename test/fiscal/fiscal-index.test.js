@@ -87,3 +87,28 @@ test('readFiscalStatus: el último Z sale bien aunque el firmware tenga el orden
   assert.equal(r.zReports, 12);
   assert.equal(r.model, 'HKA-80');
 });
+
+test('máquina que no responde U0X (PP9-PLUS de Opa): tras 2 silencios seguidos el puerto deja de preguntarlo', async () => {
+  const sim = new HkaSimulator({ noU0X: true });
+  let asked = 0;
+  const write = sim.write.bind(sim);
+  sim.write = (bytes) => { if (Buffer.from(bytes).includes('U0X')) asked++; return write(bytes); };
+  const protocolOpts = { ackTimeoutMs: 40, frameTimeoutMs: 60, readyTimeoutMs: 400, pollMs: 5 };
+  for (let i = 0; i < 4; i++) {
+    const r = await readFiscalStatus({ port: 'COM41', protocolOpts, openTransport: async () => sim });
+    assert.equal(r.serial, 'Z1F1234567');
+  }
+  assert.equal(asked, 2);
+  // Otro puerto pregunta de nuevo
+  await readFiscalStatus({ port: 'COM42', protocolOpts, openTransport: async () => sim });
+  assert.equal(asked, 3);
+});
+
+test('una máquina que sí responde U0X se sigue preguntando', async () => {
+  const sim = new HkaSimulator();
+  let asked = 0;
+  const write = sim.write.bind(sim);
+  sim.write = (bytes) => { if (Buffer.from(bytes).includes('U0X')) asked++; return write(bytes); };
+  for (let i = 0; i < 3; i++) await readFiscalStatus({ port: 'COM43', openTransport: async () => sim });
+  assert.equal(asked, 3);
+});

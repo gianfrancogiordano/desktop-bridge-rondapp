@@ -66,6 +66,13 @@ function listSerialPorts() {
 }
 
 const locks = new Map();
+/** Per port: optional reads the printer does not answer (HkaProtocol.optionalQuery) */
+const silentReads = new Map();
+const silentFor = (port) => {
+  const key = String(port).toUpperCase();
+  if (!silentReads.has(key)) silentReads.set(key, new Map());
+  return silentReads.get(key);
+};
 
 /**
  * Runs `fn` with exclusive use of `port` (queued after any operation already running on it).
@@ -142,7 +149,7 @@ function onPort({ port, workDir, openTransport, protocolOpts, op = 'operación' 
     const openMs = Date.now() - startedAt;
     let ok = false;
     try {
-      const r = await fn(new HkaProtocol(t, { ...(isSimPort(port) ? NO_SETTLE : {}), ...protocolOpts }));
+      const r = await fn(new HkaProtocol(t, { silent: silentFor(port), ...(isSimPort(port) ? NO_SETTLE : {}), ...protocolOpts }));
       ok = true;
       return r;
     } finally {
@@ -157,12 +164,12 @@ function onPort({ port, workDir, openTransport, protocolOpts, op = 'operación' 
  * @param {{ port: string, workDir: string, openTransport?: (port: string) => Promise<import('./transport').Transport> }} args
  *        `openTransport` replaces the real COM port (tests use the simulator).
  */
-function readFiscalStatus({ port, workDir, openTransport }) {
-  return onPort({ port, workDir, openTransport, op: 'Leer la máquina' }, async (p) => {
+function readFiscalStatus({ port, workDir, openTransport, protocolOpts }) {
+  return onPort({ port, workDir, openTransport, protocolOpts, op: 'Leer la máquina' }, async (p) => {
     const info = await p.readInfo();
     // Which S1 counter is the Z one (the manuals disagree): the next Z of U0X tells
     let nextZ = null;
-    try { nextZ = parseU0X(await p.query('U0X', { attempts: 1 })).nextZ; } catch { nextZ = null; }
+    try { nextZ = parseU0X(await p.optionalQuery('U0X')).nextZ; } catch { nextZ = null; }
     return toStatusResult(port, { ...info, s1: withZCounter(info.s1, nextZ) });
   });
 }
@@ -224,7 +231,7 @@ function runFiscalReport({ port, kind, workDir, openTransport, protocolOpts }) {
     }
     let data = null;
     try {
-      data = parseU0X(await p.query(kind === 'X' ? 'U0X' : 'U0Z', { attempts: 1 }), kind === 'X' ? 'U0X' : 'U0Z');
+      data = parseU0X(await p.optionalQuery(kind === 'X' ? 'U0X' : 'U0Z'), kind === 'X' ? 'U0X' : 'U0Z');
     } catch {
       data = null;
     }
