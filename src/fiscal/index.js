@@ -73,6 +73,16 @@ const silentFor = (port) => {
   if (!silentReads.has(key)) silentReads.set(key, new Map());
   return silentReads.get(key);
 };
+/** Key of U0X / U0Z in the silent map (HkaProtocol.optionalQuery: 2 or more = not asked) */
+const U0 = 'U0';
+const skipsU0 = (port) => (silentFor(port).get(U0) || 0) >= 2;
+
+/** A model that never answers U0X / U0Z (`u0: false`): its port stops asking them now, not after 2 silences */
+function noteModel(port, model) {
+  if (model?.u0 !== false || skipsU0(port)) return;
+  silentFor(port).set(U0, 2);
+  logger.info(`[fiscal] ${model.id} en ${port}: no se pregunta U0X/U0Z (este modelo no lo responde)`);
+}
 
 /**
  * Runs `fn` with exclusive use of `port` (queued after any operation already running on it).
@@ -167,6 +177,7 @@ function onPort({ port, workDir, openTransport, protocolOpts, op = 'operación' 
 function readFiscalStatus({ port, workDir, openTransport, protocolOpts }) {
   return onPort({ port, workDir, openTransport, protocolOpts, op: 'Leer la máquina' }, async (p) => {
     const info = await p.readInfo();
+    noteModel(port, info.model);
     // Which S1 counter is the Z one (the manuals disagree): the next Z of U0X tells
     let nextZ = null;
     try { nextZ = parseU0X(await p.optionalQuery('U0X')).nextZ; } catch { nextZ = null; }
@@ -182,6 +193,7 @@ function readFiscalStatus({ port, workDir, openTransport, protocolOpts }) {
 function emitFiscalInvoice({ port, document, workDir, openTransport, protocolOpts }) {
   return onPort({ port, workDir, openTransport, protocolOpts, op: 'Factura' }, async (p) => {
     const model = await modelOf(p);
+    noteModel(port, model);
     const r = await emitInvoice(p, document, model);
     return { ...r, model: model.id };
   });
@@ -194,6 +206,7 @@ function emitFiscalInvoice({ port, document, workDir, openTransport, protocolOpt
 function emitFiscalCreditNote({ port, document, variant, workDir, openTransport, protocolOpts }) {
   return onPort({ port, workDir, openTransport, protocolOpts, op: 'Nota de crédito' }, async (p) => {
     const model = await modelOf(p);
+    noteModel(port, model);
     if (model.creditNote === false) {
       throw new FiscalEmitError('credit_note_unsupported', `RondApp todavía no hace notas de crédito en la ${model.id}: hazla en la máquina o con tu técnico. No se envió nada a la máquina.`, false);
     }
@@ -228,6 +241,10 @@ function runFiscalReport({ port, kind, workDir, openTransport, protocolOpts }) {
       // Ningún status devuelve los nombres de los medios de pago, así que es la forma de verlos sin el técnico.
       if (await p.command('D') === 'nak') throw new FiscalProtocolError('rejected', 'La impresora rechazó imprimir la programación');
       return { kind, status: await p.waitReady(30000) };
+    }
+    // First report after starting the bridge: the model says whether to ask U0X/U0Z at all (SV, ~0,2 s)
+    if (!skipsU0(port)) {
+      try { noteModel(port, findModel(parseSV(await p.query('SV')).model)); } catch { /* unknown model: asks as before */ }
     }
     let data = null;
     try {

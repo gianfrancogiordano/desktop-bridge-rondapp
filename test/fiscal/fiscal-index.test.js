@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFiscalStatus, withPort } = require('../../src/fiscal');
+const { readFiscalStatus, runFiscalReport, withPort } = require('../../src/fiscal');
 const { toPorts, usbIds } = require('../../src/fiscal/ports');
 const { HkaSimulator } = require('../../src/fiscal/hka/simulator');
 
@@ -111,4 +111,37 @@ test('una máquina que sí responde U0X se sigue preguntando', async () => {
   sim.write = (bytes) => { if (Buffer.from(bytes).includes('U0X')) asked++; return write(bytes); };
   for (let i = 0; i < 3; i++) await readFiscalStatus({ port: 'COM43', openTransport: async () => sim });
   assert.equal(asked, 3);
+});
+
+test('PP9-PLUS (u0: false): no se pregunta U0X ni una vez, desde la primera lectura', async () => {
+  const sim = new HkaSimulator({ model: 'ZZP', noU0X: true });
+  let asked = 0;
+  const write = sim.write.bind(sim);
+  sim.write = (bytes) => { if (Buffer.from(bytes).includes('U0')) asked++; return write(bytes); };
+  const protocolOpts = { ackTimeoutMs: 40, frameTimeoutMs: 60, readyTimeoutMs: 400, pollMs: 5 };
+  for (let i = 0; i < 2; i++) {
+    const r = await readFiscalStatus({ port: 'COM44', protocolOpts, openTransport: async () => sim });
+    assert.equal(r.model, 'PP9-PLUS');
+  }
+  assert.equal(asked, 0);
+});
+
+test('PP9-PLUS: el primer Z tras arrancar el bridge no pregunta U0Z (y se confirma con S1)', async () => {
+  const sim = new HkaSimulator({ model: 'ZZP', noU0X: true, zReports: 3 });
+  let asked = 0;
+  const write = sim.write.bind(sim);
+  sim.write = (bytes) => { if (Buffer.from(bytes).includes('U0')) asked++; return write(bytes); };
+  const protocolOpts = { ackTimeoutMs: 40, frameTimeoutMs: 60, readyTimeoutMs: 400, pollMs: 5, zSettleMs: 0, xSettleMs: 0 };
+  const r = await runFiscalReport({ port: 'COM45', kind: 'Z', protocolOpts, openTransport: async () => sim });
+  assert.equal(asked, 0);
+  assert.equal(r.number, 4);
+});
+
+test('otro modelo (HKA-80) sigue preguntando U0X', async () => {
+  const sim = new HkaSimulator();
+  let asked = 0;
+  const write = sim.write.bind(sim);
+  sim.write = (bytes) => { if (Buffer.from(bytes).includes('U0X')) asked++; return write(bytes); };
+  await runFiscalReport({ port: 'COM46', kind: 'X', protocolOpts: { zSettleMs: 0, xSettleMs: 0 }, openTransport: async () => sim });
+  assert.equal(asked, 1);
 });
