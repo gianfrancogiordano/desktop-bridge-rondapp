@@ -137,6 +137,25 @@ test('PP9-PLUS: el primer Z tras arrancar el bridge no pregunta U0Z (y se confir
   assert.equal(r.number, 4);
 });
 
+test('PP9-PLUS con el orden real de S1 (v8.3): «Leer la máquina» muestra el último Z sin U0X', async () => {
+  const sim = new HkaSimulator({ model: 'ZZP', noU0X: true, s1Order: 'v83', zReports: 7, fiscalMemoryReports: 0 });
+  const protocolOpts = { ackTimeoutMs: 40, frameTimeoutMs: 60, readyTimeoutMs: 400, pollMs: 5 };
+  const r = await readFiscalStatus({ port: 'COM47', protocolOpts, openTransport: async () => sim });
+  assert.equal(r.model, 'PP9-PLUS');
+  assert.equal(r.zReports, 7);
+});
+
+test('PP9-PLUS con el orden real de S1 (v8.3): el Z se confirma con el contador correcto', async () => {
+  const sim = new HkaSimulator({ model: 'ZZP', noU0X: true, s1Order: 'v83', zReports: 7, fiscalMemoryReports: 0 });
+  const protocolOpts = { ackTimeoutMs: 40, frameTimeoutMs: 60, readyTimeoutMs: 400, pollMs: 5, zSettleMs: 0, xSettleMs: 0 };
+  // Con el modelo ya conocido (una lectura antes) y sin conocerlo (puerto nuevo: pregunta SV)
+  await readFiscalStatus({ port: 'COM48', protocolOpts, openTransport: async () => sim });
+  const r1 = await runFiscalReport({ port: 'COM48', kind: 'Z', protocolOpts, openTransport: async () => sim });
+  assert.deepEqual([r1.previous, r1.number], [7, 8]);
+  const r2 = await runFiscalReport({ port: 'COM49', kind: 'Z', protocolOpts, openTransport: async () => sim });
+  assert.deepEqual([r2.previous, r2.number], [8, 9]);
+});
+
 test('otro modelo (HKA-80) sigue preguntando U0X', async () => {
   const sim = new HkaSimulator();
   let asked = 0;

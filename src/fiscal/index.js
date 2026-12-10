@@ -77,8 +77,15 @@ const silentFor = (port) => {
 const U0 = 'U0';
 const skipsU0 = (port) => (silentFor(port).get(U0) || 0) >= 2;
 
-/** A model that never answers U0X / U0Z (`u0: false`): its port stops asking them now, not after 2 silences */
+/** Per port: the last model SV told (its S1 order settles the Z counter when U0X does not answer) */
+const portModels = new Map();
+
+/**
+ * Remembers the model of `port`. A model that never answers U0X / U0Z (`u0: false`): its port stops asking
+ * them now, not after 2 silences.
+ */
 function noteModel(port, model) {
+  if (model) portModels.set(String(port).toUpperCase(), model);
   if (model?.u0 !== false || skipsU0(port)) return;
   silentFor(port).set(U0, 2);
   logger.info(`[fiscal] ${model.id} en ${port}: no se pregunta U0X/U0Z (este modelo no lo responde)`);
@@ -181,7 +188,7 @@ function readFiscalStatus({ port, workDir, openTransport, protocolOpts }) {
     // Which S1 counter is the Z one (the manuals disagree): the next Z of U0X tells
     let nextZ = null;
     try { nextZ = parseU0X(await p.optionalQuery('U0X')).nextZ; } catch { nextZ = null; }
-    return toStatusResult(port, { ...info, s1: withZCounter(info.s1, nextZ) });
+    return toStatusResult(port, { ...info, s1: withZCounter(info.s1, nextZ, info.model) });
   });
 }
 
@@ -242,9 +249,10 @@ function runFiscalReport({ port, kind, workDir, openTransport, protocolOpts }) {
       if (await p.command('D') === 'nak') throw new FiscalProtocolError('rejected', 'La impresora rechazó imprimir la programación');
       return { kind, status: await p.waitReady(30000) };
     }
-    // First report after starting the bridge: the model says whether to ask U0X/U0Z at all (SV, ~0,2 s)
-    if (!skipsU0(port)) {
-      try { noteModel(port, findModel(parseSV(await p.query('SV')).model)); } catch { /* unknown model: asks as before */ }
+    // First report after starting the bridge: the model says whether to ask U0X/U0Z at all and the S1 order (SV, ~0,2 s)
+    let model = portModels.get(String(port).toUpperCase());
+    if (!model) {
+      try { model = findModel(parseSV(await p.query('SV')).model); noteModel(port, model); } catch { /* unknown model: asks as before */ }
     }
     let data = null;
     try {
@@ -252,7 +260,7 @@ function runFiscalReport({ port, kind, workDir, openTransport, protocolOpts }) {
     } catch {
       data = null;
     }
-    const s1Before = withZCounter(parseS1(await p.query('S1')), data?.nextZ);
+    const s1Before = withZCounter(parseS1(await p.query('S1')), data?.nextZ, model);
     const r = await p.command(kind === 'X' ? 'I0X' : 'I0Z');
     if (r === 'nak') throw new FiscalProtocolError('rejected', `La impresora rechazó el reporte ${kind}`);
     await new Promise((res) => setTimeout(res, kind === 'Z' ? p.opts.zSettleMs : p.opts.xSettleMs));

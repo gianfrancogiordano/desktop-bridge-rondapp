@@ -108,6 +108,18 @@ test('withZCounter: el próximo Z de U0X decide cuál contador de S1 es el de lo
   assert.equal(withZCounter(s1, null).zReports, 0);
 });
 
+test('withZCounter: sin U0X, el orden del modelo decide (PP9-PLUS de Opa: «Último Z: 0» con el Z 7 hecho)', () => {
+  const pp9 = { s1Z: 'v83' };
+  const s1 = { zReports: 0, fiscalMemoryReports: 7 };
+  assert.equal(withZCounter(s1, null, pp9).zReports, 7);
+  assert.equal(withZCounter(s1, null, pp9).zSwapped, true);
+  // Ya volteado no se voltea de nuevo; un modelo sin s1Z queda igual
+  assert.equal(withZCounter(withZCounter(s1, null, pp9), null, pp9).zReports, 7);
+  assert.equal(withZCounter(s1, null, { id: 'HKA-80' }).zReports, 0);
+  // Si U0X responde, manda U0X
+  assert.equal(withZCounter({ zReports: 7, fiscalMemoryReports: 0 }, 8, pp9).zReports, 7);
+});
+
 test('U0X con tramas reducidas (montos de 13 dígitos)', () => {
   const head = '0013' + '041126' + '1530' + '00000041' + '041126' + '1530' + '00000002' + '00000000' + '00000010';
   const amounts = Array.from({ length: 21 }, (_, k) => (k === 1 ? 100 : k === 2 ? 16 : 0));

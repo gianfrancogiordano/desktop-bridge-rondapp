@@ -69,12 +69,15 @@ const swapZ = (s1) => ({ ...s1, zReports: s1.fiscalMemoryReports, fiscalMemoryRe
 /**
  * Which 4-digit S1 counter is the Z one, from the next Z of U0X/U0Z (`nextZ` − 1 = Z done). Returns s1 as
  * is when it already matches or nothing can be told; swapped (`zSwapped: true`) when the other one matches.
+ * Without an answer from U0X, the model's order (`s1Z: 'v83'`, see models.js) decides.
  */
-function withZCounter(s1, nextZ) {
-  if (!s1 || !Number.isInteger(nextZ)) return s1;
-  if (s1.zReports === nextZ - 1) return s1;
-  if (s1.fiscalMemoryReports === nextZ - 1) return swapZ(s1);
-  return s1;
+function withZCounter(s1, nextZ, model) {
+  if (!s1) return s1;
+  if (Number.isInteger(nextZ)) {
+    if (s1.zReports === nextZ - 1) return s1;
+    if (s1.fiscalMemoryReports === nextZ - 1) return swapZ(s1);
+  }
+  return model?.s1Z === 'v83' && !s1.zSwapped ? swapZ(s1) : s1;
 }
 
 /**
