@@ -104,9 +104,35 @@ test('copia de una factura o nota de crédito desde la memoria de auditoría', a
   await runFiscalReport({ port: 'COM8', kind: 'RC0000003', protocolOpts: NO_WAIT, openTransport: async () => sim });
   assert.deepEqual(sim.reprinted, ['RF00000020000002', 'RC00000030000003']);
   assert.equal(sim.lastInvoice, 41);
-  await assert.rejects(runFiscalReport({ port: 'COM8', kind: 'RF0000042', protocolOpts: NO_WAIT, openTransport: async () => sim }), (e) => e.code === 'not_found' && /la última es la 41/.test(e.message));
+  await assert.rejects(runFiscalReport({ port: 'COM8', kind: 'RF0000042', protocolOpts: NO_WAIT, openTransport: async () => sim }), (e) => e.code === 'not_found' && /no tiene la factura 42 \(el último número es 41\)/.test(e.message));
   await assert.rejects(runFiscalReport({ port: 'COM8', kind: 'RX0000001', protocolOpts: NO_WAIT, openTransport: async () => sim }), /Reporte inválido/);
   assert.equal(sim.reprinted.length, 2);
+});
+
+test('copia de un reporte Z por número', async () => {
+  const sim = new HkaSimulator({ zReports: 8 });
+  const r = await runFiscalReport({ port: 'COM8', kind: 'RZ0000008', protocolOpts: NO_WAIT, openTransport: async () => sim });
+  assert.deepEqual([r.kind, r.number], ['RZ', 8]);
+  assert.deepEqual(sim.reprinted, ['RZ00000080000008']);
+  assert.equal(sim.zReports, 8);
+  await assert.rejects(runFiscalReport({ port: 'COM8', kind: 'RZ0000009', protocolOpts: NO_WAIT, openTransport: async () => sim }), (e) => e.code === 'not_found' && /el reporte Z 9/.test(e.message));
+});
+
+test('poner en hora: justo después de un Z cambia fecha y hora; con facturas desde el Z la máquina no acepta', async () => {
+  const sim = new HkaSimulator({ time: '153000', date: '041126' });
+  const r = await runFiscalReport({ port: 'COM8', kind: 'H261216223000', protocolOpts: NO_WAIT, openTransport: async () => sim });
+  assert.equal(r.before, '2026-11-04T15:30:00');
+  assert.match(r.after, /^2026-12-16T22:30:0\d$/);
+  assert.ok(sim.received.some((c) => c === 'PG161226'));
+  // Misma fecha: solo la hora
+  sim.received.length = 0;
+  await runFiscalReport({ port: 'COM8', kind: 'H261216223100', protocolOpts: NO_WAIT, openTransport: async () => sim });
+  assert.ok(!sim.received.some((c) => c.startsWith('PG')));
+  assert.ok(sim.received.some((c) => /^PF2231\d\d$/.test(c)));
+
+  const busy = new HkaSimulator({ docsSinceZ: true });
+  await assert.rejects(runFiscalReport({ port: 'COM9', kind: 'H261216223000', protocolOpts: NO_WAIT, openTransport: async () => busy }), (e) => e.code === 'rejected' && /después de un cierre Z/.test(e.message));
+  await assert.rejects(runFiscalReport({ port: 'COM9', kind: 'H261399223000', protocolOpts: NO_WAIT, openTransport: async () => busy }), /Hora inválida/);
 });
 
 test('la máquina totaliza menos que nosotros: un parcial cierra la factura y el pago final da NAK → emitida', async () => {

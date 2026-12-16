@@ -21,6 +21,9 @@ class HkaSimulator {
     // Which credit-note reference lines this firmware takes: 'official' ("iF*…") or 'colon' ("iF:…")
     this.creditNoteVariant = opts.creditNoteVariant || 'official';
     this.zReports = opts.zReports ?? 12;
+    /** Reloj de la máquina (S1); PF / PG lo cambian solo sin documentos desde el último Z */
+    this.clock = { time: opts.time ?? '153000', date: opts.date ?? '041126' };
+    this.docsSinceZ = opts.docsSinceZ ?? false;
     this.taxes = opts.taxes || ['21600', '20800', '23100']; // type + rate (validar significado del tipo)
     this.sts1 = opts.training ? 0x40 : 0x60; // fiscal (or training), idle
     this.sts2 = opts.paperOut ? 0x41 : 0x40;
@@ -85,7 +88,7 @@ class HkaSimulator {
         ...(this.s1Order === 'v83'
           ? [String(this.fiscalMemoryReports).padStart(4, '0'), String(this.zReports).padStart(4, '0')]
           : [String(this.zReports).padStart(4, '0'), String(this.fiscalMemoryReports).padStart(4, '0')]),
-        this.rif, this.serial, '153000', '041126',
+        this.rif, this.serial, this.clock.time, this.clock.date,
       ]);
       case 'S3': return this.igtfMode === undefined
         ? lfJoin(['S3' + this.taxes[0], this.taxes[1], this.taxes[2], '00000000000000000000'])
@@ -164,6 +167,7 @@ class HkaSimulator {
     this.sts1 = 0x60;
     const kind = this.creditNoteAsInvoice ? 'invoice' : this._kind || 'invoice';
     const number = kind === 'credit_note' ? ++this.lastCreditNote : ++this.lastInvoice;
+    this.docsSinceZ = true;
     // Acumulados del día (lo que el S2 de este documento dice antes de cerrarlo)
     const read = (tag) => this._s2(tag).split(String.fromCharCode(LF)).map(f => Number(f.replace(/^S2\w?/, '').trim()) / 100);
     if (this._doc && !this._doc.includes('ANULADA') && this._doc.some(c => /^(?:d[0-3]|[ !"#])\d{10}/.test(c))) {
@@ -236,10 +240,15 @@ class HkaSimulator {
       this.acc = { invoice: { base: 0, igtf: 0 }, credit_note: { base: 0, igtf: 0 } };
       this.day = this._emptyDay();
       this.zPrinted = (this.zPrinted || 0) + 1;
-    } else if (/^R[FC]\d{14}$/.test(cmd) && this.sts1 !== 0x61) {
+      this.docsSinceZ = false;
+    } else if (/^P[FG]\d{6}$/.test(cmd)) {
+      // Hora (PF HHMMSS) y fecha (PG DDMMYY): solo justo después de un Z (manual v8.3)
+      if (this.docsSinceZ || this.sts1 === 0x61) { this._out.push(Buffer.from([NAK])); return; }
+      this.clock[cmd[1] === 'F' ? 'time' : 'date'] = cmd.slice(2);
+    } else if (/^R[FCZ]\d{14}$/.test(cmd) && this.sts1 !== 0x61) {
       // Copia desde la memoria de auditoría: no mueve contadores
       (this.reprinted = this.reprinted || []).push(cmd);
-    } else if (/^R[FC]\d{14}$/.test(cmd)) {
+    } else if (/^R[FCZ]\d{14}$/.test(cmd)) {
       this._out.push(Buffer.from([NAK])); // con un documento abierto no reimprime
       return;
     } else if (cmd === 'D' && this.sts1 !== 0x61) {

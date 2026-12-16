@@ -232,16 +232,19 @@ async function modelOf(p) {
 
 /**
  * Reporte X (lectura) o Z (cierre del día), or D (prints the printer's programming, nothing fiscal), or a copy
- * of an invoice / credit note (kind "RF0000002" / "RC0000001", see reprintDocument).
+ * of an invoice / credit note / Z (kind "RF0000002" / "RC0000001" / "RZ0000008", see reprintDocument), or sets
+ * the printer's clock (kind "H261216223000", see setPrinterClock).
  * Z with an open document is refused by the printer.
  * Before printing, the report's data is read without printing (U0X / U0Z: counters, bases, tax and IGTF of
  * the day) and returned as `data`, so the POS can keep the Z. For a Z the counter of S1 confirms it: it went
  * up by one → `number` is that Z. `data` is null if the printer did not answer U0X/U0Z (the report still prints).
  */
 function runFiscalReport({ port, kind, workDir, openTransport, protocolOpts }) {
-  const copy = /^R([FC])(\d{7})$/.exec(String(kind));
+  const copy = /^R([FCZ])(\d{7})$/.exec(String(kind));
   if (copy) return reprintDocument({ port, mode: copy[1], number: Number(copy[2]), workDir, openTransport, protocolOpts });
-  if (kind !== 'X' && kind !== 'Z' && kind !== 'D') return Promise.reject(new Error('Reporte inválido: use X, Z, D o R<F|C><7 dígitos>'));
+  const clock = /^H(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(String(kind));
+  if (clock) return setPrinterClock({ port, target: clock.slice(1), workDir, openTransport, protocolOpts });
+  if (kind !== 'X' && kind !== 'Z' && kind !== 'D') return Promise.reject(new Error('Reporte inválido: use X, Z, D, R<F|C|Z><7 dígitos> o H<AAMMDDhhmmss>'));
   return onPort({ port, workDir, openTransport, protocolOpts, op: `Reporte ${kind}` }, async (p) => {
     const before = await p.waitReady();
     if (before.state === 'fiscal_document_open') throw new FiscalProtocolError('document_open', 'Hay un documento fiscal abierto: ciérralo o anúlalo antes del reporte');
@@ -293,25 +296,81 @@ function runFiscalReport({ port, kind, workDir, openTransport, protocolOpts }) {
   });
 }
 
+/** The model of `port` (remembered, or one SV); null if the printer does not tell */
+async function rememberedModel(p, port) {
+  let model = portModels.get(String(port).toUpperCase());
+  if (!model) {
+    try { model = findModel(parseSV(await p.query('SV')).model); noteModel(port, model); } catch { model = null; }
+  }
+  return model;
+}
+
+/** Ready and with no fiscal document open, or throws saying why `what` cannot be done */
+async function readyForCommand(p, what) {
+  const before = await p.waitReady();
+  if (before.state === 'fiscal_document_open') throw new FiscalProtocolError('document_open', `Hay un documento fiscal abierto: ciérralo o anúlalo antes de ${what}`);
+  if (!before.ready) throw new FiscalProtocolError('not_ready', `La impresora fiscal no está lista: ${before.error.message}`);
+}
+
+const COPY_LABEL = { F: 'la factura', C: 'la nota de crédito', Z: 'el reporte Z' };
+
 /**
- * Copia de una factura (F) o nota de crédito (C) desde la memoria de auditoría (manual v8.3, "Reimpresión por
- * rango de número": R + modo + inicio + fin de 7 dígitos). Sale como COPIA: no es un documento fiscal nuevo
- * ni mueve contadores. Viaja como FISCAL_REPORT (kind "RF0000002") para no tener que actualizar la extensión.
+ * Copia de una factura (F), nota de crédito (C) o reporte Z (Z) desde la memoria de auditoría (manual v8.3,
+ * "Reimpresión por rango de número": R + modo + inicio + fin de 7 dígitos). Sale como COPIA: no es un
+ * documento fiscal nuevo ni mueve contadores. Viaja como FISCAL_REPORT (kind "RF0000002") para no tener que
+ * actualizar la extensión.
  */
 function reprintDocument({ port, mode, number, workDir, openTransport, protocolOpts }) {
-  const label = mode === 'F' ? 'factura' : 'nota de crédito';
+  const label = COPY_LABEL[mode];
   return onPort({ port, workDir, openTransport, protocolOpts, op: `Copia ${mode}${number}` }, async (p) => {
-    const before = await p.waitReady();
-    if (before.state === 'fiscal_document_open') throw new FiscalProtocolError('document_open', 'Hay un documento fiscal abierto: ciérralo o anúlalo antes de reimprimir');
-    if (!before.ready) throw new FiscalProtocolError('not_ready', `La impresora fiscal no está lista: ${before.error.message}`);
-    const s1 = parseS1(await p.query('S1'));
-    const last = mode === 'F' ? s1.lastInvoice : s1.lastCreditNote;
+    await readyForCommand(p, 'reimprimir');
+    // The Z counter of S1 depends on the model (withZCounter); the other two do not
+    const model = mode === 'Z' ? await rememberedModel(p, port) : null;
+    const s1 = mode === 'Z' ? withZCounter(parseS1(await p.query('S1')), null, model) : parseS1(await p.query('S1'));
+    // Unknown model: which S1 counter is the Z one is a guess, so it does not block the copy
+    const last = mode === 'F' ? s1.lastInvoice : mode === 'C' ? s1.lastCreditNote : (model && model.id !== 'unknown' ? s1.zReports : null);
     if (number < 1 || (last != null && number > last)) {
-      throw new FiscalProtocolError('not_found', `Esta máquina no tiene la ${label} ${number} (la última es la ${last ?? 0})`);
+      throw new FiscalProtocolError('not_found', `Esta máquina no tiene ${label} ${number} (el último número es ${last ?? 0})`);
     }
     const n = String(number).padStart(7, '0');
-    if (await p.command(`R${mode}${n}${n}`) === 'nak') throw new FiscalProtocolError('rejected', `La impresora rechazó reimprimir la ${label} ${number}`);
+    if (await p.command(`R${mode}${n}${n}`) === 'nak') throw new FiscalProtocolError('rejected', `La impresora rechazó reimprimir ${label} ${number}`);
     return { kind: `R${mode}`, number, serial: s1.serial, status: await p.waitReady(60000) };
+  });
+}
+
+/**
+ * Pone en hora la máquina (manual v8.3: PG DDMMYY fecha, PF HHMMSS hora). `target` = [AA, MM, DD, hh, mm, ss]
+ * de la hora que manda el POS (la del servidor, en Caracas); lo que tarda el bridge en llegar a mandar PF se
+ * suma, para que la máquina quede en la hora de ese momento y no unos segundos atrás. La fecha solo se manda si
+ * cambia (no se puede retroceder a antes del último Z). La máquina solo lo acepta justo después de un Z, sin
+ * documentos desde entonces: si no, contesta NAK y se dice eso.
+ * Resolves { before, after } = printerDateTime de S1 antes y después.
+ */
+function setPrinterClock({ port, target, workDir, openTransport, protocolOpts }) {
+  const receivedAt = Date.now();
+  const [yy, mo, dd, hh, mi, ss] = target.map(Number);
+  const targetMs = Date.UTC(2000 + yy, mo - 1, dd, hh, mi, ss); // "wall clock" de la máquina, sin zona
+  if (Number.isNaN(targetMs) || mo < 1 || mo > 12 || dd < 1 || dd > 31 || hh > 23 || mi > 59 || ss > 59) {
+    return Promise.reject(new FiscalProtocolError('bad_time', 'Hora inválida'));
+  }
+  const two = (n) => String(n).padStart(2, '0');
+  const now = () => {
+    const d = new Date(targetMs + (Date.now() - receivedAt));
+    return { date: two(d.getUTCDate()) + two(d.getUTCMonth() + 1) + two(d.getUTCFullYear() % 100), time: two(d.getUTCHours()) + two(d.getUTCMinutes()) + two(d.getUTCSeconds()) };
+  };
+  const refused = 'La máquina no aceptó el cambio de hora: solo se puede justo después de un cierre Z, sin facturas desde entonces';
+  return onPort({ port, workDir, openTransport, protocolOpts, op: 'Poner en hora' }, async (p) => {
+    await readyForCommand(p, 'cambiar la hora');
+    const s1 = parseS1(await p.query('S1'));
+    const before = s1.printerDateTime;
+    const machineDate = /^20(\d\d)-(\d\d)-(\d\d)T/.exec(before || '');
+    if (!machineDate || `${machineDate[3]}${machineDate[2]}${machineDate[1]}` !== now().date) {
+      if (await p.command('PG' + now().date) === 'nak') throw new FiscalProtocolError('rejected', refused);
+    }
+    if (await p.command('PF' + now().time) === 'nak') throw new FiscalProtocolError('rejected', refused);
+    const after = parseS1(await p.query('S1', { afterPrint: true })).printerDateTime;
+    logger.info(`[fiscal] hora de ${port}: ${before} → ${after}`);
+    return { kind: 'H', before, after, serial: s1.serial };
   });
 }
 
