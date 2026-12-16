@@ -97,6 +97,18 @@ test('reportes X y Z', async () => {
   await assert.rejects(runFiscalReport({ port: 'COM9', kind: 'X', protocolOpts: NO_WAIT, openTransport: async () => paper }), /no está lista/);
 });
 
+test('copia de una factura o nota de crédito desde la memoria de auditoría', async () => {
+  const sim = new HkaSimulator({ lastInvoice: 41, lastCreditNote: 3 });
+  const r = await runFiscalReport({ port: 'COM8', kind: 'RF0000002', protocolOpts: NO_WAIT, openTransport: async () => sim });
+  assert.deepEqual([r.kind, r.number, r.serial], ['RF', 2, 'Z1F1234567']);
+  await runFiscalReport({ port: 'COM8', kind: 'RC0000003', protocolOpts: NO_WAIT, openTransport: async () => sim });
+  assert.deepEqual(sim.reprinted, ['RF00000020000002', 'RC00000030000003']);
+  assert.equal(sim.lastInvoice, 41);
+  await assert.rejects(runFiscalReport({ port: 'COM8', kind: 'RF0000042', protocolOpts: NO_WAIT, openTransport: async () => sim }), (e) => e.code === 'not_found' && /la última es la 41/.test(e.message));
+  await assert.rejects(runFiscalReport({ port: 'COM8', kind: 'RX0000001', protocolOpts: NO_WAIT, openTransport: async () => sim }), /Reporte inválido/);
+  assert.equal(sim.reprinted.length, 2);
+});
+
 test('la máquina totaliza menos que nosotros: un parcial cierra la factura y el pago final da NAK → emitida', async () => {
   // Máquina con total distinto al calculado (redondeo/programación): el parcial recortado igual la cierra
   const sim = new HkaSimulator({ lastInvoice: 41, totalFactor: 0.5 });

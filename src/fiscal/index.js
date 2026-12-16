@@ -231,14 +231,17 @@ async function modelOf(p) {
 }
 
 /**
- * Reporte X (lectura) o Z (cierre del día), or D (prints the printer's programming, nothing fiscal).
+ * Reporte X (lectura) o Z (cierre del día), or D (prints the printer's programming, nothing fiscal), or a copy
+ * of an invoice / credit note (kind "RF0000002" / "RC0000001", see reprintDocument).
  * Z with an open document is refused by the printer.
  * Before printing, the report's data is read without printing (U0X / U0Z: counters, bases, tax and IGTF of
  * the day) and returned as `data`, so the POS can keep the Z. For a Z the counter of S1 confirms it: it went
  * up by one → `number` is that Z. `data` is null if the printer did not answer U0X/U0Z (the report still prints).
  */
 function runFiscalReport({ port, kind, workDir, openTransport, protocolOpts }) {
-  if (kind !== 'X' && kind !== 'Z' && kind !== 'D') return Promise.reject(new Error('Reporte inválido: use X, Z o D'));
+  const copy = /^R([FC])(\d{7})$/.exec(String(kind));
+  if (copy) return reprintDocument({ port, mode: copy[1], number: Number(copy[2]), workDir, openTransport, protocolOpts });
+  if (kind !== 'X' && kind !== 'Z' && kind !== 'D') return Promise.reject(new Error('Reporte inválido: use X, Z, D o R<F|C><7 dígitos>'));
   return onPort({ port, workDir, openTransport, protocolOpts, op: `Reporte ${kind}` }, async (p) => {
     const before = await p.waitReady();
     if (before.state === 'fiscal_document_open') throw new FiscalProtocolError('document_open', 'Hay un documento fiscal abierto: ciérralo o anúlalo antes del reporte');
@@ -287,6 +290,28 @@ function runFiscalReport({ port, kind, workDir, openTransport, protocolOpts }) {
       throw new FiscalProtocolError('z_not_done', `El contador de reportes Z pasó de ${prev} a ${now}: revisa el papel`);
     }
     return { ...result, number: now ?? data?.nextZ ?? null, previous: prev };
+  });
+}
+
+/**
+ * Copia de una factura (F) o nota de crédito (C) desde la memoria de auditoría (manual v8.3, "Reimpresión por
+ * rango de número": R + modo + inicio + fin de 7 dígitos). Sale como COPIA: no es un documento fiscal nuevo
+ * ni mueve contadores. Viaja como FISCAL_REPORT (kind "RF0000002") para no tener que actualizar la extensión.
+ */
+function reprintDocument({ port, mode, number, workDir, openTransport, protocolOpts }) {
+  const label = mode === 'F' ? 'factura' : 'nota de crédito';
+  return onPort({ port, workDir, openTransport, protocolOpts, op: `Copia ${mode}${number}` }, async (p) => {
+    const before = await p.waitReady();
+    if (before.state === 'fiscal_document_open') throw new FiscalProtocolError('document_open', 'Hay un documento fiscal abierto: ciérralo o anúlalo antes de reimprimir');
+    if (!before.ready) throw new FiscalProtocolError('not_ready', `La impresora fiscal no está lista: ${before.error.message}`);
+    const s1 = parseS1(await p.query('S1'));
+    const last = mode === 'F' ? s1.lastInvoice : s1.lastCreditNote;
+    if (number < 1 || (last != null && number > last)) {
+      throw new FiscalProtocolError('not_found', `Esta máquina no tiene la ${label} ${number} (la última es la ${last ?? 0})`);
+    }
+    const n = String(number).padStart(7, '0');
+    if (await p.command(`R${mode}${n}${n}`) === 'nak') throw new FiscalProtocolError('rejected', `La impresora rechazó reimprimir la ${label} ${number}`);
+    return { kind: `R${mode}`, number, serial: s1.serial, status: await p.waitReady(60000) };
   });
 }
 

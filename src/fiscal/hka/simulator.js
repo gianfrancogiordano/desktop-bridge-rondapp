@@ -236,6 +236,12 @@ class HkaSimulator {
       this.acc = { invoice: { base: 0, igtf: 0 }, credit_note: { base: 0, igtf: 0 } };
       this.day = this._emptyDay();
       this.zPrinted = (this.zPrinted || 0) + 1;
+    } else if (/^R[FC]\d{14}$/.test(cmd) && this.sts1 !== 0x61) {
+      // Copia desde la memoria de auditoría: no mueve contadores
+      (this.reprinted = this.reprinted || []).push(cmd);
+    } else if (/^R[FC]\d{14}$/.test(cmd)) {
+      this._out.push(Buffer.from([NAK])); // con un documento abierto no reimprime
+      return;
     } else if (cmd === 'D' && this.sts1 !== 0x61) {
       this.programmingPrinted = (this.programmingPrinted || 0) + 1;
     } else if (cmd === 'D' && this.sts1 === 0x61) {
